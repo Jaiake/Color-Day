@@ -1,0 +1,344 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private caregiver profile and active family pointer. Strictly isolated to the signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Authenticated Firebase UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Caregiver display name shown on behavior logs."
+        },
+        "email": {
+          "type": "string",
+          "description": "Private caregiver email address, visible only to the owner."
+        },
+        "familyId": {
+          "type": "string",
+          "description": "Optional active family document ID."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["uid", "displayName", "createdAt", "updatedAt"]
+    },
+    "Family": {
+      "title": "Family",
+      "description": "Private shared family and child clip-chart state synchronized across authorized caregivers.",
+      "type": "object",
+      "properties": {
+        "ownerUid": {
+          "type": "string",
+          "description": "Immutable UID of the founding caregiver."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Bounded list (max 10) of authorized caregiver UIDs."
+        },
+        "memberNames": {
+          "type": "object",
+          "description": "Map of caregiver UID to display name for shared attribution."
+        },
+        "childName": {
+          "type": "string",
+          "description": "Child's first name (default Aria)."
+        },
+        "childAvatarId": {
+          "type": "string",
+          "enum": ["star", "fox", "owl", "sun", "heart", "leaf"],
+          "description": "Selected child-friendly avatar identifier."
+        },
+        "currentColor": {
+          "type": "string",
+          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"],
+          "description": "Current clip position on the 5-color vertical chart."
+        },
+        "currentDayKey": {
+          "type": "string",
+          "description": "Active family-timezone date key (YYYY-MM-DD)."
+        },
+        "lastEventId": {
+          "type": "string",
+          "description": "Optional ID of the most recent active event eligible for undo."
+        },
+        "lastUpdatedByUid": {
+          "type": "string",
+          "description": "UID of the caregiver who made the latest chart update."
+        },
+        "lastUpdatedByName": {
+          "type": "string",
+          "description": "Display name of the caregiver who made the latest chart update."
+        },
+        "chartVersion": {
+          "type": "integer",
+          "description": "Monotonic version counter incremented on chart state updates."
+        },
+        "colorLabels": {
+          "type": "object",
+          "description": "Customizable labels for PINK, PURPLE, GREEN, YELLOW, RED without changing order."
+        },
+        "customPositiveCategories": {
+          "type": "array",
+          "description": "Bounded list (max 20) of custom positive behavior categories."
+        },
+        "customSupportCategories": {
+          "type": "array",
+          "description": "Bounded list (max 20) of custom support-needed categories."
+        },
+        "timeZoneId": {
+          "type": "string",
+          "description": "IANA timezone ID used for daily routine resets."
+        },
+        "autoResetEnabled": {
+          "type": "boolean",
+          "description": "Whether the chart automatically resets to GREEN at the configured daily reset time."
+        },
+        "resetHour": {
+          "type": "integer",
+          "description": "Daily reset hour (0-23) in family timezone."
+        },
+        "resetMinute": {
+          "type": "integer",
+          "description": "Daily reset minute (0-59) in family timezone."
+        },
+        "celebrationsEnabled": {
+          "type": "boolean",
+          "description": "Whether gentle upward celebration animations are enabled in Child Mode."
+        },
+        "lastAcceptedInviteCode": {
+          "type": "string",
+          "description": "Optional invite code atomically verified when a caregiver joins."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "ownerUid",
+        "memberUids",
+        "memberNames",
+        "childName",
+        "childAvatarId",
+        "currentColor",
+        "currentDayKey",
+        "lastUpdatedByUid",
+        "lastUpdatedByName",
+        "chartVersion",
+        "colorLabels",
+        "customPositiveCategories",
+        "customSupportCategories",
+        "timeZoneId",
+        "autoResetEnabled",
+        "resetHour",
+        "resetMinute",
+        "celebrationsEnabled",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BehaviorEvent": {
+      "title": "BehaviorEvent",
+      "description": "Logged clip movement, daily reset, undo, or emotional regulation strategy event.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "description": "Parent family document ID."
+        },
+        "memberUids": {
+          "type": "array",
+          "description": "Denormalized authorized caregiver UIDs for secure list queries."
+        },
+        "dayKey": {
+          "type": "string",
+          "description": "Family-timezone date key (YYYY-MM-DD)."
+        },
+        "eventType": {
+          "type": "string",
+          "enum": ["CLIP_UP", "CLIP_DOWN", "SELECT_COLOR", "RESET_GREEN", "DAILY_RESET", "UNDO", "REGULATION_STRATEGY"],
+          "description": "Kind of recorded event."
+        },
+        "previousColor": {
+          "type": "string",
+          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"],
+          "description": "Clip color before this event."
+        },
+        "newColor": {
+          "type": "string",
+          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"],
+          "description": "Clip color after this event."
+        },
+        "caregiverUid": {
+          "type": "string",
+          "description": "UID of the caregiver recording the event."
+        },
+        "caregiverName": {
+          "type": "string",
+          "description": "Display name of the caregiver recording the event."
+        },
+        "category": {
+          "type": "string",
+          "description": "Optional behavior category label."
+        },
+        "categoryPolarity": {
+          "type": "string",
+          "enum": ["POSITIVE", "SUPPORT", "NEUTRAL", "RECOVERY"],
+          "description": "Classification of the observation for non-judgmental summaries."
+        },
+        "strategyUsed": {
+          "type": "string",
+          "description": "Optional emotional regulation strategy used."
+        },
+        "recoveryEvent": {
+          "type": "boolean",
+          "description": "True when recognizing recovery after a difficult moment."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional private caregiver notes (never shown in Child Mode)."
+        },
+        "undone": {
+          "type": "boolean",
+          "description": "True if this event was subsequently undone."
+        },
+        "undoneByUid": {
+          "type": "string",
+          "description": "Optional UID of caregiver who undid this event."
+        },
+        "undoneByName": {
+          "type": "string",
+          "description": "Optional name of caregiver who undid this event."
+        },
+        "clientRequestId": {
+          "type": "string",
+          "description": "Idempotency key preventing duplicate submissions."
+        },
+        "hourOfDay": {
+          "type": "integer",
+          "description": "Local hour (0-23) in family timezone for time-of-day patterns."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "familyId",
+        "memberUids",
+        "dayKey",
+        "eventType",
+        "previousColor",
+        "newColor",
+        "caregiverUid",
+        "caregiverName",
+        "categoryPolarity",
+        "recoveryEvent",
+        "undone",
+        "clientRequestId",
+        "hourOfDay",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CaregiverInvitation": {
+      "title": "CaregiverInvitation",
+      "description": "Expiring single-use caregiver invitation token.",
+      "type": "object",
+      "properties": {
+        "familyId": {
+          "type": "string",
+          "description": "Target family ID."
+        },
+        "familyChildName": {
+          "type": "string",
+          "description": "Non-sensitive child first name shown when accepting."
+        },
+        "createdByUid": {
+          "type": "string",
+          "description": "Family owner UID who generated the invitation."
+        },
+        "createdByName": {
+          "type": "string",
+          "description": "Display name of inviting caregiver."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "ACCEPTED", "REVOKED"],
+          "description": "Single-use lifecycle status."
+        },
+        "expiresAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Expiration timestamp (up to 7 days from creation)."
+        },
+        "usedByUid": {
+          "type": "string",
+          "description": "Optional UID of caregiver who accepted the invitation."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "familyId",
+        "familyChildName",
+        "createdByUid",
+        "createdByName",
+        "status",
+        "expiresAt",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private per-user caregiver profile and active family link."
+    },
+    "/families/{familyId}": {
+      "schema": { "$ref": "#/entities/Family" },
+      "description": "Private shared family and child clip-chart configuration and live state."
+    },
+    "/families/{familyId}/events/{eventId}": {
+      "schema": { "$ref": "#/entities/BehaviorEvent" },
+      "description": "Shared behavior, daily reset, undo, and emotional regulation event log."
+    },
+    "/invitations/{inviteCode}": {
+      "schema": { "$ref": "#/entities/CaregiverInvitation" },
+      "description": "Expiring single-use caregiver invitation documents keyed by high-entropy invite code."
+    }
+  }
+}

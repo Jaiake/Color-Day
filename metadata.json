@@ -1,0 +1,6 @@
+{
+  "name": "My Color Day",
+  "description": "A private, shared family behavior clip chart and emotional regulation tracker for Aria and her caregivers.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
