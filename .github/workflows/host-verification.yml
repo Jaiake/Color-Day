@@ -57,6 +57,13 @@ jobs:
               status=$?
             fi
             if [[ "$delay" == 0 ]] || ! grep -Eq 'https://repo.maven.apache.org/.*(Received status code 429|429 Too Many Requests)' "$log"; then
+              diagnostics=$(awk '/^\* What went wrong:/{capture=1;next} /^\* (Try:|Exception is:)/{capture=0} capture && NF{print}' "$log" | head -c 3000)
+              if [[ -n "$diagnostics" ]]; then
+                diagnostics="${diagnostics//%/%25}"
+                diagnostics="${diagnostics//$'\r'/%0D}"
+                diagnostics="${diagnostics//$'\n'/%0A}"
+                echo "::error title=Gradle build failed::$diagnostics"
+              fi
               exit "$status"
             fi
             sleep "$delay"
