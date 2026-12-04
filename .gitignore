@@ -19,3 +19,7 @@ debug.keystore
 *-debug.log
 functions/node_modules/
 functions/lib/
+
+# Local Firebase Android client configuration
+/app/google-services.json
+/app/src/**/google-services.json

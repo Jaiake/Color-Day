@@ -1,0 +1,16 @@
+// Supply the debug resource referenced by GoogleAuthHelper in credential-free builds.
+gradle.beforeProject { project ->
+    if (project.path == ':app') {
+        project.pluginManager.withPlugin('com.android.application') {
+            def firebaseConfigs = ['google-services.json', 'src/debug/google-services.json',
+                                   'src/Debug/google-services.json', 'src/google-services.json']
+            if (!firebaseConfigs.any { project.file(it).isFile() }) {
+                def android = project.extensions.getByName('android')
+                android.buildFeatures.resValues = true
+                android.buildTypes.named('debug') {
+                    resValue('string', 'default_web_client_id', '')
+                }
+            }
+        }
+    }
+}
