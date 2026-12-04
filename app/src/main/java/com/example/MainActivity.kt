@@ -21,7 +21,6 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Today
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
@@ -34,8 +33,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,22 +56,31 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.auth.ChildDeviceAuthHelper
 import com.example.auth.GoogleAuthHelper
+import com.example.data.ChildDeviceRepository
 import com.example.data.FamilyRepository
 import com.example.data.LocalAppPreferences
 import com.example.data.LocalPreferencesRepository
+import com.example.data.PairingBackendUnavailableException
 import com.example.notifications.NotificationHelper
 import com.example.ui.AuthScreen
+import com.example.ui.ChildDevicePairingScreen
+import com.example.ui.ChildDeviceRevokedScreen
 import com.example.ui.ChildModeScreen
+import com.example.ui.ChildPersonalizationCallbacks
 import com.example.ui.FamilyOnboardingScreen
+import com.example.ui.GuestModeShell
 import com.example.ui.HistoryScreen
 import com.example.ui.SettingsScreen
 import com.example.ui.TodayScreen
 import com.example.ui.ToolboxScreen
 import com.example.ui.theme.MyColorDayTheme
 import com.example.viewmodel.AppViewModel
+import com.example.viewmodel.ChildDeviceViewModel
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
+import kotlinx.coroutines.launch
 
 enum class PrimaryDestination(
     val route: String,
@@ -94,7 +105,10 @@ class MainActivity : FragmentActivity() {
                 initialValue = LocalAppPreferences()
             )
             MyColorDayTheme(themeMode = localPrefs.themeMode) {
-                MyColorDayRoot(prefsRepo = prefsRepo)
+                MyColorDayRoot(
+                    prefsRepo = prefsRepo,
+                    localPrefs = localPrefs,
+                )
             }
         }
     }
@@ -103,19 +117,235 @@ class MainActivity : FragmentActivity() {
 @Composable
 fun MyColorDayRoot(
     prefsRepo: LocalPreferencesRepository,
+    localPrefs: LocalAppPreferences,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val auth = Firebase.auth
     val currentUser by GoogleAuthHelper.authStateFlow(auth)
         .collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
+    var guestModeActive by rememberSaveable { mutableStateOf(false) }
+    var showChildPairingEntry by rememberSaveable { mutableStateOf(false) }
+    var isPairingUnauth by remember { mutableStateOf(false) }
+    var unauthPairingError by remember { mutableStateOf<String?>(null) }
+    var unauthPairingRetryable by remember { mutableStateOf(false) }
+
     val user = currentUser
-    if (user == null) {
-        AuthScreen(onAuthSuccess = { /* AuthStateListener updates currentUser reactively */ })
-    } else {
-        key(user.uid) {
-            AuthenticatedFamilyShell(
-                currentUserId = user.uid,
-                prefsRepo = prefsRepo,
+    when {
+        guestModeActive && user == null -> {
+            GuestModeShell(
+                localPrefs = localPrefs,
+                onSetThemeMode = { mode -> scope.launch { prefsRepo.setThemeMode(mode) } },
+                onExitGuestToSignIn = { guestModeActive = false },
+            )
+        }
+
+        user == null && showChildPairingEntry -> {
+            ChildDevicePairingScreen(
+                isPairing = isPairingUnauth,
+                errorMessage = unauthPairingError,
+                lockoutUntilMs = localPrefs.pairingLockoutUntilMs,
+                isRetryableError = unauthPairingRetryable,
+                onSubmitCode = { code, nickname ->
+                    if (isPairingUnauth) return@ChildDevicePairingScreen
+                    val now = System.currentTimeMillis()
+                    if (localPrefs.pairingLockoutUntilMs > now) {
+                        val mins = ((localPrefs.pairingLockoutUntilMs - now) / 60_000L).coerceAtLeast(1L)
+                        unauthPairingError = "Too many attempts. Please wait $mins minute(s) and try again."
+                        unauthPairingRetryable = false
+                        return@ChildDevicePairingScreen
+                    }
+                    scope.launch {
+                        isPairingUnauth = true
+                        unauthPairingError = null
+                        unauthPairingRetryable = false
+                        val authRes = ChildDeviceAuthHelper.ensureAnonymousChildSession(auth)
+                        if (authRes.isFailure) {
+                            unauthPairingError = authRes.exceptionOrNull()?.localizedMessage
+                                ?: "Unable to establish a child device session."
+                            unauthPairingRetryable = true
+                            isPairingUnauth = false
+                            return@launch
+                        }
+                        val db = FamilyRepository.provideFirestoreInstance(context.applicationContext)
+                        val childRepo = ChildDeviceRepository(db, auth)
+                        val installId = prefsRepo.getOrCreateDeviceInstallId()
+                        val redeemRes = childRepo.redeemChildInvitation(code, nickname, installId)
+                        if (redeemRes.isSuccess) {
+                            prefsRepo.resetPairingAttempts()
+                            showChildPairingEntry = false
+                        } else {
+                            val err = redeemRes.exceptionOrNull()
+                            // Sign back out so the unauth screen cleanly shows the error without leaving a dangling session
+                            ChildDeviceAuthHelper.signOutChildDevice(auth)
+                            if (err is PairingBackendUnavailableException) {
+                                unauthPairingRetryable = true
+                                unauthPairingError = err.localizedMessage
+                                    ?: "The pairing service is temporarily unavailable. Please tap Retry."
+                            } else {
+                                val lockout = prefsRepo.recordFailedPairingAttempt()
+                                unauthPairingError = if (lockout > System.currentTimeMillis()) {
+                                    "Too many incorrect attempts. Please wait 15 minutes before trying again."
+                                } else {
+                                    err?.localizedMessage ?: "Unable to connect with that pairing code."
+                                }
+                            }
+                        }
+                        isPairingUnauth = false
+                    }
+                },
+                onBack = {
+                    unauthPairingError = null
+                    unauthPairingRetryable = false
+                    showChildPairingEntry = false
+                },
+            )
+        }
+
+        user == null -> {
+            AuthScreen(
+                onAuthSuccess = {
+                    guestModeActive = false
+                    showChildPairingEntry = false
+                },
+                onConnectChildDevice = {
+                    unauthPairingError = null
+                    showChildPairingEntry = true
+                },
+                onEnterGuestMode = {
+                    guestModeActive = true
+                },
+                allowSilentAutoSignIn = !showChildPairingEntry && !guestModeActive,
+            )
+        }
+
+        ChildDeviceAuthHelper.isChildDeviceUser(user) -> {
+            key(user.uid) {
+                PairedChildDeviceShell(
+                    deviceUid = user.uid,
+                    prefsRepo = prefsRepo,
+                )
+            }
+        }
+
+        else -> {
+            key(user.uid) {
+                AuthenticatedFamilyShell(
+                    currentUserId = user.uid,
+                    prefsRepo = prefsRepo,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun PairedChildDeviceShell(
+    deviceUid: String,
+    prefsRepo: LocalPreferencesRepository,
+) {
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = remember { SnackbarHostState() }
+
+    val childViewModel: ChildDeviceViewModel = viewModel(
+        key = "child_device_$deviceUid",
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val db = FamilyRepository.provideFirestoreInstance(app)
+                ChildDeviceViewModel(
+                    appContext = app,
+                    childRepo = ChildDeviceRepository(db),
+                    localPrefsRepo = prefsRepo,
+                    deviceUid = deviceUid,
+                )
+            }
+        },
+    )
+
+    val state by childViewModel.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(Unit) {
+        childViewModel.snackbarMessages.collect { msg ->
+            snackbarHostState.showSnackbar(msg)
+        }
+    }
+
+    when {
+        state.isRevoked -> {
+            ChildDeviceRevokedScreen(
+                onReconnect = { childViewModel.returnToWelcomeAfterRevocation() },
+            )
+        }
+
+        state.isLoading -> {
+            Scaffold { innerPadding ->
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator()
+                }
+            }
+        }
+
+        state.effectiveProjection == null -> {
+            // Anonymous session exists without an active pairing session yet -> show pairing entry
+            ChildDevicePairingScreen(
+                isPairing = state.isPairing,
+                errorMessage = state.pairingError,
+                lockoutUntilMs = state.pairingLockoutUntilMs,
+                isRetryableError = state.isRetryablePairingError,
+                onSubmitCode = { code, nickname ->
+                    childViewModel.redeemPairingCode(code, nickname)
+                },
+                onBack = {
+                    scope.launch {
+                        prefsRepo.clearChildDeviceLocalCache()
+                        ChildDeviceAuthHelper.signOutChildDevice()
+                    }
+                },
+            )
+        }
+
+        else -> {
+            val proj = state.effectiveProjection!!
+            ChildModeScreen(
+                family = proj.toDisplayFamily(),
+                childProfile = proj,
+                hasParentalPin = false,
+                deviceAuthEnabled = false,
+                celebrationToken = state.celebrationToken,
+                onVerifyPin = { _, _ -> },
+                onExitChildMode = {},
+                isDedicatedChildDevice = true,
+                isOfflineOrStale = state.isOfflineOrStale,
+                lastSyncedAtMs = state.lastSyncedAtMs,
+                isSubmittingRequest = state.isSubmittingRequest,
+                recentChildRequests = state.ownRequests,
+                onSendChildRequest = { type, detail ->
+                    childViewModel.sendChildRequest(type, detail)
+                },
+                personalizationCallbacks = ChildPersonalizationCallbacks(
+                    onToggleCalmMode = { enabled -> childViewModel.toggleCalmMode(enabled) },
+                    onSaveWorldAndAvatar = { avatarId, outfitId, accessoryId, themeId, scene ->
+                        childViewModel.saveWorldAndAvatar(avatarId, outfitId, accessoryId, themeId, scene)
+                    },
+                    onChangeMathDifficulty = { diff -> childViewModel.changeMathDifficulty(diff) },
+                    onMathExerciseSolved = { topic, usedHint ->
+                        childViewModel.recordMathExerciseSolved(topic, usedHint)
+                    },
+                    onBodyDetectiveCompleted = { _ -> childViewModel.recordBodyDetectiveCompleted() },
+                    onExplorerDiscoverySolved = { isCircuit ->
+                        childViewModel.recordExplorerDiscoverySolved(isCircuit)
+                    },
+                ),
+                snackbarHostState = snackbarHostState,
             )
         }
     }
@@ -141,6 +371,7 @@ private fun AuthenticatedFamilyShell(
                 AppViewModel(
                     appContext = app,
                     repository = FamilyRepository(db),
+                    childDeviceRepo = ChildDeviceRepository(db),
                     localPrefsRepo = prefsRepo,
                     currentUserId = currentUserId,
                 )
@@ -197,11 +428,30 @@ private fun AuthenticatedFamilyShell(
         state.localPrefs.childModeActive -> {
             ChildModeScreen(
                 family = state.family!!,
+                childProfile = state.childProfile,
                 hasParentalPin = state.localPrefs.hasParentalPin,
                 deviceAuthEnabled = state.localPrefs.deviceAuthForChildExit,
                 celebrationToken = state.celebrationToken,
                 onVerifyPin = { candidate, cb -> viewModel.verifyParentalPin(candidate, cb) },
                 onExitChildMode = { viewModel.setChildModeActive(false) },
+                isDedicatedChildDevice = false,
+                onSendChildRequest = { type, detail -> viewModel.submitChildViewRequest(type, detail) },
+                recentChildRequests = state.childRequests.take(3),
+                personalizationCallbacks = ChildPersonalizationCallbacks(
+                    onToggleCalmMode = { enabled -> viewModel.toggleChildCalmMode(enabled) },
+                    onSaveWorldAndAvatar = { avatarId, outfitId, accessoryId, themeId, scene ->
+                        viewModel.saveChildWorldAndAvatar(avatarId, outfitId, accessoryId, themeId, scene)
+                    },
+                    onChangeMathDifficulty = { diff -> viewModel.changeChildMathDifficulty(diff) },
+                    onMathExerciseSolved = { topic, usedHint ->
+                        viewModel.recordChildMathSolved(topic, usedHint)
+                    },
+                    onBodyDetectiveCompleted = { _ -> viewModel.recordChildBodyDetectiveCompleted() },
+                    onExplorerDiscoverySolved = { isCircuit ->
+                        viewModel.recordChildExplorerDiscoverySolved(isCircuit)
+                    },
+                ),
+                snackbarHostState = snackbarHostState,
             )
         }
 
@@ -282,11 +532,15 @@ private fun AuthenticatedFamilyShell(
                                 TodayScreen(
                                     family = family,
                                     todayEvents = state.activeTodayEvents,
+                                    childRequests = state.childRequests.filter { !it.isAcknowledged },
                                     lastUndoableEvent = state.lastUndoableEvent,
                                     isMutating = state.isMutating,
+                                    isOfflineOrCached = state.isOfflineOrCached,
+                                    hasPendingWrites = state.hasPendingWrites,
                                     celebrationToken = state.celebrationToken,
                                     onEnterChildMode = { viewModel.setChildModeActive(true) },
                                     onOpenToolbox = { navigateTo(PrimaryDestination.TOOLBOX) },
+                                    onAcknowledgeChildRequest = { reqId -> viewModel.acknowledgeChildRequest(reqId) },
                                     onRecordChange = { type, color, cat, pol, notes, recovery ->
                                         viewModel.recordChartChange(
                                             eventType = type,
@@ -333,6 +587,8 @@ private fun AuthenticatedFamilyShell(
                                     family = family,
                                     currentUserId = currentUserId,
                                     invitations = state.invitations,
+                                    childDevices = state.childDevices,
+                                    childProfile = state.childProfile,
                                     localPrefs = state.localPrefs,
                                     isMutating = state.isMutating,
                                     onSaveFamilySettings = { name, avatar, labels, pos, sup, tz, auto, hour, min, celeb ->
@@ -349,7 +605,26 @@ private fun AuthenticatedFamilyShell(
                                             celebrationsEnabled = celeb,
                                         )
                                     },
+                                    onSaveChildPersonalization = { interests, favColors, modules, mathDiff, calm, reduceAnim, sound, encouragements, reminders ->
+                                        viewModel.saveCaregiverPersonalization(
+                                            interests = interests,
+                                            favoriteColors = favColors,
+                                            enabledModules = modules,
+                                            mathDifficulty = mathDiff,
+                                            calmModeEnabled = calm,
+                                            reduceAnimations = reduceAnim,
+                                            soundEffectsEnabled = sound,
+                                            customEncouragements = encouragements,
+                                            reminders = reminders,
+                                        )
+                                    },
+                                    onAwardChildAchievement = { achId ->
+                                        viewModel.awardChildAchievement(achId)
+                                    },
                                     onGenerateInvite = { viewModel.generateInvitation() },
+                                    onGenerateChildInvite = { profileId ->
+                                        viewModel.generateChildDeviceInvitation(childProfileId = profileId)
+                                    },
                                     onShareInviteCode = { code ->
                                         sharePlainText(
                                             context = context,
@@ -357,8 +632,17 @@ private fun AuthenticatedFamilyShell(
                                             text = "You're invited to join ${family.childName}'s private My Color Day chart! Open the app, sign in with Google, choose 'Join with Invite', and enter this single-use code (expires in 48 hours): $code",
                                         )
                                     },
+                                    onShareChildInviteCode = { code ->
+                                        sharePlainText(
+                                            context = context,
+                                            subject = "Pair ${family.childName}'s Device on My Color Day",
+                                            text = "Open My Color Day on ${family.childName}'s device, tap 'Connect My Device', and enter this single-use pairing code (expires in 15 minutes): $code",
+                                        )
+                                    },
                                     onRevokeInvite = { code -> viewModel.revokeInvitation(code) },
                                     onRevokeCaregiver = { targetUid -> viewModel.revokeCaregiver(targetUid) },
+                                    onRenameChildDevice = { devUid, nick -> viewModel.renameChildDevice(devUid, nick) },
+                                    onRevokeChildDevice = { devUid -> viewModel.revokeChildDevice(devUid) },
                                     onLeaveFamily = { viewModel.leaveFamily() },
                                     onSetThemeMode = { viewModel.setThemeMode(it) },
                                     onSaveParentalPin = { pin -> viewModel.saveParentalPin(pin) },

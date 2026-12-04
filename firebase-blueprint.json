@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "Private caregiver profile and active family pointer. Strictly isolated to the signed-in user.",
+      "description": "Private caregiver profile and active family pointer. Strictly isolated to authenticated non-anonymous caregivers.",
       "type": "object",
       "properties": {
         "uid": {
@@ -23,322 +23,287 @@
         },
         "createdAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+          "format": "date-time"
         },
         "updatedAt": {
           "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
+          "format": "date-time"
         }
       },
       "required": ["uid", "displayName", "createdAt", "updatedAt"]
     },
     "Family": {
       "title": "Family",
-      "description": "Private shared family and child clip-chart state synchronized across authorized caregivers.",
+      "description": "Private caregiver-only family configuration, caregiver membership, and live clip-chart state. Never readable by child devices.",
       "type": "object",
       "properties": {
-        "ownerUid": {
-          "type": "string",
-          "description": "Immutable UID of the founding caregiver."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Bounded list (max 10) of authorized caregiver UIDs."
-        },
-        "memberNames": {
-          "type": "object",
-          "description": "Map of caregiver UID to display name for shared attribution."
-        },
-        "childName": {
-          "type": "string",
-          "description": "Child's first name (default Aria)."
-        },
+        "ownerUid": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "memberNames": { "type": "object" },
+        "childName": { "type": "string" },
         "childAvatarId": {
           "type": "string",
-          "enum": ["star", "fox", "owl", "sun", "heart", "leaf"],
-          "description": "Selected child-friendly avatar identifier."
+          "enum": ["star", "fox", "owl", "sun", "heart", "leaf", "robot", "explorer", "astronaut", "soccer"]
         },
         "currentColor": {
           "type": "string",
-          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"],
-          "description": "Current clip position on the 5-color vertical chart."
+          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"]
         },
-        "currentDayKey": {
-          "type": "string",
-          "description": "Active family-timezone date key (YYYY-MM-DD)."
-        },
-        "lastEventId": {
-          "type": "string",
-          "description": "Optional ID of the most recent active event eligible for undo."
-        },
-        "lastUpdatedByUid": {
-          "type": "string",
-          "description": "UID of the caregiver who made the latest chart update."
-        },
-        "lastUpdatedByName": {
-          "type": "string",
-          "description": "Display name of the caregiver who made the latest chart update."
-        },
-        "chartVersion": {
-          "type": "integer",
-          "description": "Monotonic version counter incremented on chart state updates."
-        },
-        "colorLabels": {
-          "type": "object",
-          "description": "Customizable labels for PINK, PURPLE, GREEN, YELLOW, RED without changing order."
-        },
-        "customPositiveCategories": {
-          "type": "array",
-          "description": "Bounded list (max 20) of custom positive behavior categories."
-        },
-        "customSupportCategories": {
-          "type": "array",
-          "description": "Bounded list (max 20) of custom support-needed categories."
-        },
-        "timeZoneId": {
-          "type": "string",
-          "description": "IANA timezone ID used for daily routine resets."
-        },
-        "autoResetEnabled": {
-          "type": "boolean",
-          "description": "Whether the chart automatically resets to GREEN at the configured daily reset time."
-        },
-        "resetHour": {
-          "type": "integer",
-          "description": "Daily reset hour (0-23) in family timezone."
-        },
-        "resetMinute": {
-          "type": "integer",
-          "description": "Daily reset minute (0-59) in family timezone."
-        },
-        "celebrationsEnabled": {
-          "type": "boolean",
-          "description": "Whether gentle upward celebration animations are enabled in Child Mode."
-        },
-        "lastAcceptedInviteCode": {
-          "type": "string",
-          "description": "Optional invite code atomically verified when a caregiver joins."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "currentDayKey": { "type": "string" },
+        "lastEventId": { "type": "string" },
+        "lastUpdatedByUid": { "type": "string" },
+        "lastUpdatedByName": { "type": "string" },
+        "chartVersion": { "type": "integer" },
+        "colorLabels": { "type": "object" },
+        "customPositiveCategories": { "type": "array" },
+        "customSupportCategories": { "type": "array" },
+        "timeZoneId": { "type": "string" },
+        "autoResetEnabled": { "type": "boolean" },
+        "resetHour": { "type": "integer" },
+        "resetMinute": { "type": "integer" },
+        "celebrationsEnabled": { "type": "boolean" },
+        "lastAcceptedInviteCode": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "ownerUid",
-        "memberUids",
-        "memberNames",
-        "childName",
-        "childAvatarId",
-        "currentColor",
-        "currentDayKey",
-        "lastUpdatedByUid",
-        "lastUpdatedByName",
-        "chartVersion",
-        "colorLabels",
-        "customPositiveCategories",
-        "customSupportCategories",
-        "timeZoneId",
-        "autoResetEnabled",
-        "resetHour",
-        "resetMinute",
-        "celebrationsEnabled",
-        "createdAt",
-        "updatedAt"
+        "ownerUid", "memberUids", "memberNames", "childName", "childAvatarId",
+        "currentColor", "currentDayKey", "lastUpdatedByUid", "lastUpdatedByName",
+        "chartVersion", "colorLabels", "customPositiveCategories", "customSupportCategories",
+        "timeZoneId", "autoResetEnabled", "resetHour", "resetMinute", "celebrationsEnabled",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ChildProfileProjection": {
+      "title": "ChildProfileProjection",
+      "description": "Sanitized child-facing profile, chart state, and dynamic personalization (theme, avatar/accessories, interests, math difficulty, calm mode, 2D My World, permanent discoveries). Zero private caregiver notes.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "childProfileId": { "type": "string" },
+        "childName": { "type": "string" },
+        "childAvatarId": {
+          "type": "string",
+          "enum": ["star", "fox", "owl", "sun", "heart", "leaf", "robot", "explorer", "astronaut", "soccer"]
+        },
+        "avatarAccessory": { "type": "string" },
+        "avatarOutfit": { "type": "string" },
+        "favoriteColors": { "type": "array" },
+        "interests": { "type": "array" },
+        "selectedTheme": {
+          "type": "string",
+          "enum": ["BLOCK_BUILDER", "MATH_LAB", "SOCCER_ARENA", "WORLD_EXPLORER", "SPACE_EXPLORER", "CLASSIC"]
+        },
+        "preferredActivities": { "type": "array" },
+        "mathDifficulty": {
+          "type": "string",
+          "enum": ["EXPLORER", "CHALLENGER", "PROFESSOR", "MASTER"]
+        },
+        "mathTopicsSolved": { "type": "object" },
+        "mathStreakBest": { "type": "integer" },
+        "calmModeEnabled": { "type": "boolean" },
+        "soundEffectsEnabled": { "type": "boolean" },
+        "reduceAnimations": { "type": "boolean" },
+        "enabledModules": { "type": "array" },
+        "customEncouragements": { "type": "array" },
+        "reminders": { "type": "array" },
+        "worldScene": { "type": "object" },
+        "earnedAchievements": { "type": "object" },
+        "caregiverAwardedAchievements": { "type": "object" },
+        "worldSavesCount": { "type": "integer" },
+        "bodyDetectiveCount": { "type": "integer" },
+        "explorerSolvedCount": { "type": "integer" },
+        "currentColor": {
+          "type": "string",
+          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"]
+        },
+        "currentDayKey": { "type": "string" },
+        "colorLabels": { "type": "object" },
+        "celebrationsEnabled": { "type": "boolean" },
+        "chartVersion": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "familyId", "childProfileId", "childName", "childAvatarId",
+        "currentColor", "currentDayKey", "colorLabels", "celebrationsEnabled",
+        "chartVersion", "updatedAt"
+      ]
+    },
+    "ChildDeviceMembership": {
+      "title": "ChildDeviceMembership",
+      "description": "Authorization record binding an anonymous child device UID to a single family and child profile with explicit CHILD_DEVICE role and revocable status.",
+      "type": "object",
+      "properties": {
+        "deviceUid": { "type": "string" },
+        "familyId": { "type": "string" },
+        "childProfileId": { "type": "string" },
+        "childName": { "type": "string" },
+        "deviceNickname": { "type": "string" },
+        "role": { "type": "string", "enum": ["CHILD_DEVICE"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "pairedViaInviteCode": { "type": "string" },
+        "pairedByUid": { "type": "string" },
+        "pairedAt": { "type": "string", "format": "date-time" },
+        "lastSyncAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "format": "date-time" },
+        "revokedByUid": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "deviceUid", "familyId", "childProfileId", "childName",
+        "deviceNickname", "role", "status", "pairedViaInviteCode",
+        "pairedByUid", "pairedAt", "lastSyncAt", "updatedAt"
+      ]
+    },
+    "DeviceSession": {
+      "title": "DeviceSession",
+      "description": "Per-device pairing pointer allowing a paired child device to locate its assigned familyId and childProfileId without accessing caregiver collections.",
+      "type": "object",
+      "properties": {
+        "deviceUid": { "type": "string" },
+        "familyId": { "type": "string" },
+        "childProfileId": { "type": "string" },
+        "role": { "type": "string", "enum": ["CHILD_DEVICE"] },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "pairedViaInviteCode": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["deviceUid", "familyId", "childProfileId", "role", "status", "pairedViaInviteCode", "updatedAt"]
+    },
+    "ChildRequest": {
+      "title": "ChildRequest",
+      "description": "Restricted child-initiated interaction (request break, ask help, report feeling, water/snack, strategy used) for caregiver review. Never modifies behavior color.",
+      "type": "object",
+      "properties": {
+        "familyId": { "type": "string" },
+        "childProfileId": { "type": "string" },
+        "childName": { "type": "string" },
+        "deviceUid": { "type": "string" },
+        "deviceNickname": { "type": "string" },
+        "requestType": {
+          "type": "string",
+          "enum": ["REQUEST_BREAK", "ASK_HELP", "REPORT_FEELING", "REQUEST_WATER_SNACK", "USED_STRATEGY"]
+        },
+        "detail": { "type": "string" },
+        "status": { "type": "string", "enum": ["NEW", "ACKNOWLEDGED"] },
+        "acknowledgedByName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "familyId", "childProfileId", "childName", "deviceUid",
+        "deviceNickname", "requestType", "detail", "status",
+        "createdAt", "updatedAt"
       ]
     },
     "BehaviorEvent": {
       "title": "BehaviorEvent",
-      "description": "Logged clip movement, daily reset, undo, or emotional regulation strategy event.",
+      "description": "Caregiver-only logged clip movement, daily reset, undo, or emotional regulation event including private caregiver notes.",
       "type": "object",
       "properties": {
-        "familyId": {
-          "type": "string",
-          "description": "Parent family document ID."
-        },
-        "memberUids": {
-          "type": "array",
-          "description": "Denormalized authorized caregiver UIDs for secure list queries."
-        },
-        "dayKey": {
-          "type": "string",
-          "description": "Family-timezone date key (YYYY-MM-DD)."
-        },
+        "familyId": { "type": "string" },
+        "childProfileId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "dayKey": { "type": "string" },
         "eventType": {
           "type": "string",
-          "enum": ["CLIP_UP", "CLIP_DOWN", "SELECT_COLOR", "RESET_GREEN", "DAILY_RESET", "UNDO", "REGULATION_STRATEGY"],
-          "description": "Kind of recorded event."
+          "enum": ["CLIP_UP", "CLIP_DOWN", "SELECT_COLOR", "RESET_GREEN", "DAILY_RESET", "UNDO", "REGULATION_STRATEGY"]
         },
-        "previousColor": {
-          "type": "string",
-          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"],
-          "description": "Clip color before this event."
-        },
-        "newColor": {
-          "type": "string",
-          "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"],
-          "description": "Clip color after this event."
-        },
-        "caregiverUid": {
-          "type": "string",
-          "description": "UID of the caregiver recording the event."
-        },
-        "caregiverName": {
-          "type": "string",
-          "description": "Display name of the caregiver recording the event."
-        },
-        "category": {
-          "type": "string",
-          "description": "Optional behavior category label."
-        },
-        "categoryPolarity": {
-          "type": "string",
-          "enum": ["POSITIVE", "SUPPORT", "NEUTRAL", "RECOVERY"],
-          "description": "Classification of the observation for non-judgmental summaries."
-        },
-        "strategyUsed": {
-          "type": "string",
-          "description": "Optional emotional regulation strategy used."
-        },
-        "recoveryEvent": {
-          "type": "boolean",
-          "description": "True when recognizing recovery after a difficult moment."
-        },
-        "notes": {
-          "type": "string",
-          "description": "Optional private caregiver notes (never shown in Child Mode)."
-        },
-        "undone": {
-          "type": "boolean",
-          "description": "True if this event was subsequently undone."
-        },
-        "undoneByUid": {
-          "type": "string",
-          "description": "Optional UID of caregiver who undid this event."
-        },
-        "undoneByName": {
-          "type": "string",
-          "description": "Optional name of caregiver who undid this event."
-        },
-        "clientRequestId": {
-          "type": "string",
-          "description": "Idempotency key preventing duplicate submissions."
-        },
-        "hourOfDay": {
-          "type": "integer",
-          "description": "Local hour (0-23) in family timezone for time-of-day patterns."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "previousColor": { "type": "string", "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"] },
+        "newColor": { "type": "string", "enum": ["PINK", "PURPLE", "GREEN", "YELLOW", "RED"] },
+        "caregiverUid": { "type": "string" },
+        "caregiverName": { "type": "string" },
+        "category": { "type": "string" },
+        "categoryPolarity": { "type": "string", "enum": ["POSITIVE", "SUPPORT", "NEUTRAL", "RECOVERY"] },
+        "strategyUsed": { "type": "string" },
+        "recoveryEvent": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "undone": { "type": "boolean" },
+        "undoneByUid": { "type": "string" },
+        "undoneByName": { "type": "string" },
+        "clientRequestId": { "type": "string" },
+        "hourOfDay": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "familyId",
-        "memberUids",
-        "dayKey",
-        "eventType",
-        "previousColor",
-        "newColor",
-        "caregiverUid",
-        "caregiverName",
-        "categoryPolarity",
-        "recoveryEvent",
-        "undone",
-        "clientRequestId",
-        "hourOfDay",
-        "createdAt",
-        "updatedAt"
+        "familyId", "memberUids", "dayKey", "eventType", "previousColor", "newColor",
+        "caregiverUid", "caregiverName", "categoryPolarity", "recoveryEvent",
+        "undone", "clientRequestId", "hourOfDay", "createdAt", "updatedAt"
       ]
     },
-    "CaregiverInvitation": {
-      "title": "CaregiverInvitation",
-      "description": "Expiring single-use caregiver invitation token.",
+    "Invitation": {
+      "title": "Invitation",
+      "description": "Expiring single-use invitation token supporting distinct CAREGIVER (48h default) and CHILD_DEVICE (15m default) roles.",
       "type": "object",
       "properties": {
-        "familyId": {
-          "type": "string",
-          "description": "Target family ID."
-        },
-        "familyChildName": {
-          "type": "string",
-          "description": "Non-sensitive child first name shown when accepting."
-        },
-        "createdByUid": {
-          "type": "string",
-          "description": "Family owner UID who generated the invitation."
-        },
-        "createdByName": {
-          "type": "string",
-          "description": "Display name of inviting caregiver."
-        },
-        "status": {
-          "type": "string",
-          "enum": ["PENDING", "ACCEPTED", "REVOKED"],
-          "description": "Single-use lifecycle status."
-        },
-        "expiresAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Expiration timestamp (up to 7 days from creation)."
-        },
-        "usedByUid": {
-          "type": "string",
-          "description": "Optional UID of caregiver who accepted the invitation."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp set via FieldValue.serverTimestamp()."
-        }
+        "inviteType": { "type": "string", "enum": ["CAREGIVER", "CHILD_DEVICE"] },
+        "familyId": { "type": "string" },
+        "childProfileId": { "type": "string" },
+        "familyChildName": { "type": "string" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED"] },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "usedByUid": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
-        "familyId",
-        "familyChildName",
-        "createdByUid",
-        "createdByName",
-        "status",
-        "expiresAt",
-        "createdAt",
-        "updatedAt"
+        "familyId", "familyChildName", "createdByUid", "createdByName",
+        "status", "expiresAt", "createdAt", "updatedAt"
       ]
+    },
+    "PairingRateLimit": {
+      "title": "PairingRateLimit",
+      "description": "Server-only sliding-window rate-limit counter maintained by Cloud Functions across UID, hashed IP, and installation ID. Inaccessible to all client SDKs.",
+      "type": "object",
+      "properties": {
+        "bucketType": { "type": "string", "enum": ["UID", "IP", "INSTALL"] },
+        "failedAttempts": { "type": "integer" },
+        "windowStartMs": { "type": "integer" },
+        "expiresAtMs": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bucketType", "failedAttempts", "windowStartMs", "expiresAtMs", "updatedAt"]
     }
   },
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "Private per-user caregiver profile and active family link."
+      "description": "Private caregiver profile and active family link."
+    },
+    "/deviceSessions/{deviceUid}": {
+      "schema": { "$ref": "#/entities/DeviceSession" },
+      "description": "Per-device child pairing pointer isolated to the device UID and family caregivers."
     },
     "/families/{familyId}": {
       "schema": { "$ref": "#/entities/Family" },
-      "description": "Private shared family and child clip-chart configuration and live state."
+      "description": "Private caregiver-only family configuration and live clip-chart state."
     },
     "/families/{familyId}/events/{eventId}": {
       "schema": { "$ref": "#/entities/BehaviorEvent" },
-      "description": "Shared behavior, daily reset, undo, and emotional regulation event log."
+      "description": "Caregiver-only behavior, daily reset, undo, and emotional regulation event log."
+    },
+    "/families/{familyId}/childProfiles/{childProfileId}": {
+      "schema": { "$ref": "#/entities/ChildProfileProjection" },
+      "description": "Sanitized child-facing chart projection readable by active paired child devices."
+    },
+    "/families/{familyId}/childDevices/{deviceUid}": {
+      "schema": { "$ref": "#/entities/ChildDeviceMembership" },
+      "description": "Paired child device authorization records managed by family caregivers."
+    },
+    "/families/{familyId}/childRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/ChildRequest" },
+      "description": "Restricted child-initiated requests (break, help, feeling, water/snack, strategy used)."
     },
     "/invitations/{inviteCode}": {
-      "schema": { "$ref": "#/entities/CaregiverInvitation" },
-      "description": "Expiring single-use caregiver invitation documents keyed by high-entropy invite code."
+      "schema": { "$ref": "#/entities/Invitation" },
+      "description": "Expiring single-use CAREGIVER and CHILD_DEVICE invitation tokens keyed by 8-character code."
+    },
+    "/pairingRateLimits/{bucketId}": {
+      "schema": { "$ref": "#/entities/PairingRateLimit" },
+      "description": "Server-only Cloud Functions pairing rate-limit buckets; all client access denied."
     }
   }
 }

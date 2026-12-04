@@ -110,7 +110,11 @@ enum class ChildAvatar(val id: String, val label: String) {
     OWL("owl", "Kind Owl"),
     SUN("sun", "Bright Sun"),
     HEART("heart", "Warm Heart"),
-    LEAF("leaf", "Happy Leaf");
+    LEAF("leaf", "Happy Leaf"),
+    ROBOT("robot", "Circuit Bot"),
+    EXPLORER("explorer", "Compass Scout"),
+    ASTRONAUT("astronaut", "Star Explorer"),
+    SOCCER("soccer", "Striker");
 
     companion object {
         fun fromId(id: String?): ChildAvatar =
@@ -165,7 +169,7 @@ data class Family(
     val ownerUid: String = "",
     val memberUids: List<String> = emptyList(),
     val memberNames: Map<String, String> = emptyMap(),
-    val childName: String = "Aria",
+    val childName: String = "Child",
     val childAvatarId: String = ChildAvatar.STAR.id,
     val currentColor: String = ChartColor.GREEN.name,
     val currentDayKey: String = "",
@@ -202,6 +206,7 @@ data class Family(
 data class BehaviorEvent(
     @DocumentId val id: String = "",
     val familyId: String = "",
+    val childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
     val memberUids: List<String> = emptyList(),
     val dayKey: String = "",
     val eventType: String = EventType.SELECT_COLOR.name,
@@ -228,12 +233,26 @@ data class BehaviorEvent(
     fun parsedPolarity(): CategoryPolarity = CategoryPolarity.fromRaw(categoryPolarity)
 }
 
+enum class InviteType {
+    CAREGIVER,
+    CHILD_DEVICE;
+
+    companion object {
+        fun fromRaw(raw: String?): InviteType =
+            entries.firstOrNull { it.name == raw } ?: CAREGIVER
+    }
+}
+
+const val DEFAULT_CHILD_PROFILE_ID = "primary"
+
 @Keep
 @IgnoreExtraProperties
 data class CaregiverInvitation(
     @DocumentId val code: String = "",
+    val inviteType: String = InviteType.CAREGIVER.name,
     val familyId: String = "",
-    val familyChildName: String = "Aria",
+    val childProfileId: String? = null,
+    val familyChildName: String = "Child",
     val createdByUid: String = "",
     val createdByName: String = "",
     val status: String = "PENDING",
@@ -241,7 +260,199 @@ data class CaregiverInvitation(
     val usedByUid: String? = null,
     val createdAt: Timestamp? = null,
     val updatedAt: Timestamp? = null,
-)
+) {
+    fun parsedInviteType(): InviteType = InviteType.fromRaw(inviteType)
+}
+
+/**
+ * Sanitized child-facing profile & personalization projection stored separately from private
+ * caregiver documents. Contains ZERO private caregiver notes, emails, UIDs, or analytics.
+ *
+ * Uses stable `childProfileId` as database identifier so renaming `childName` immediately updates
+ * personalized UI titles without affecting stored records or multi-child scalability.
+ * All personalization fields have safe defaults for seamless migration of existing profiles.
+ */
+@Keep
+@IgnoreExtraProperties
+data class ChildProfileProjection(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
+    val childName: String = "Explorer",
+    val childAvatarId: String = ChildAvatar.STAR.id,
+    val avatarAccessory: String = AvatarAccessory.NONE.id,
+    val avatarOutfit: String = AvatarOutfit.CLASSIC.id,
+    val favoriteColors: List<String> = listOf("Teal", "Indigo"),
+    val interests: List<String> = emptyList(),
+    val selectedTheme: String = ChildThemeId.CLASSIC.name,
+    val preferredActivities: List<String> = emptyList(),
+    val mathDifficulty: String = MathDifficulty.CHALLENGER.name,
+    val mathTopicsSolved: Map<String, Long> = emptyMap(),
+    val mathStreakBest: Long = 0L,
+    val calmModeEnabled: Boolean = false,
+    val soundEffectsEnabled: Boolean = false,
+    val reduceAnimations: Boolean = false,
+    val enabledModules: List<String> = ChildModuleId.DEFAULT_ENABLED,
+    val customEncouragements: List<String> = emptyList(),
+    val reminders: List<String> = emptyList(),
+    val worldScene: Map<String, Any> = ChildWorldScene().toFirestoreMap(),
+    val earnedAchievements: Map<String, Long> = emptyMap(),
+    val caregiverAwardedAchievements: Map<String, String> = emptyMap(),
+    val worldSavesCount: Long = 0L,
+    val bodyDetectiveCount: Long = 0L,
+    val explorerSolvedCount: Long = 0L,
+    val currentColor: String = ChartColor.GREEN.name,
+    val currentDayKey: String = "",
+    val colorLabels: Map<String, String> = ChartColor.defaultLabelsMap(),
+    val celebrationsEnabled: Boolean = true,
+    val chartVersion: Long = 1L,
+    val updatedAt: Timestamp? = null,
+) {
+    fun currentChartColor(): ChartColor = ChartColor.fromRaw(currentColor)
+
+    fun parsedTheme(): ChildThemeId = ChildThemeId.fromRaw(selectedTheme)
+
+    fun parsedMathDifficulty(): MathDifficulty = MathDifficulty.fromRaw(mathDifficulty)
+
+    fun parsedWorldScene(): ChildWorldScene = ChildWorldScene.fromFirestoreMap(worldScene)
+
+    fun isModuleEnabled(module: ChildModuleId): Boolean {
+        // My Toolbox is ALWAYS accessible for emotional regulation regardless of module toggles or behavior color
+        if (module == ChildModuleId.MY_TOOLBOX) return true
+        return enabledModules.isEmpty() || module.name in enabledModules
+    }
+
+    fun isQuietVisualMode(): Boolean = calmModeEnabled || reduceAnimations
+
+    fun labelFor(color: ChartColor): String =
+        colorLabels[color.name]?.takeIf { it.isNotBlank() } ?: color.defaultLabel
+
+    fun dashboardTitle(): String = ChildPersonalizationHelpers.worldTitleFor(childName)
+
+    fun totalAchievementsCount(): Int =
+        (earnedAchievements.keys + caregiverAwardedAchievements.keys).size
+
+    /**
+     * Converts sanitized child-facing projection into a display-only Family model so
+     * existing reusable chart components work seamlessly without exposing private caregiver fields.
+     */
+    fun toDisplayFamily(): Family = Family(
+        id = familyId,
+        childName = childName,
+        childAvatarId = childAvatarId,
+        currentColor = currentColor,
+        currentDayKey = currentDayKey,
+        colorLabels = colorLabels,
+        celebrationsEnabled = celebrationsEnabled && !calmModeEnabled && !reduceAnimations,
+        chartVersion = chartVersion,
+    )
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChildDeviceMembership(
+    @DocumentId val id: String = "",
+    val deviceUid: String = "",
+    val familyId: String = "",
+    val childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
+    val childName: String = "Child",
+    val deviceNickname: String = "Child Device",
+    val role: String = "CHILD_DEVICE",
+    val status: String = "ACTIVE",
+    val pairedViaInviteCode: String = "",
+    val pairedByUid: String = "",
+    val pairedAt: Timestamp? = null,
+    val lastSyncAt: Timestamp? = null,
+    val revokedAt: Timestamp? = null,
+    val revokedByUid: String? = null,
+    val updatedAt: Timestamp? = null,
+) {
+    val isActive: Boolean get() = status == "ACTIVE"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class DeviceSession(
+    @DocumentId val id: String = "",
+    val deviceUid: String = "",
+    val familyId: String = "",
+    val childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
+    val role: String = "CHILD_DEVICE",
+    val status: String = "ACTIVE",
+    val pairedViaInviteCode: String = "",
+    val updatedAt: Timestamp? = null,
+) {
+    val isActive: Boolean get() = status == "ACTIVE"
+}
+
+enum class ChildRequestType(
+    val title: String,
+    val childPrompt: String,
+    val caregiverLabel: String,
+    val presetDetails: List<String>,
+) {
+    REQUEST_BREAK(
+        title = "Need a Break",
+        childPrompt = "Ask a parent for a short cozy break",
+        caregiverLabel = "Requested a break",
+        presetDetails = listOf("Short 5-minute break", "Quiet space break", "Stretch break"),
+    ),
+    ASK_HELP(
+        title = "Ask for Help",
+        childPrompt = "Let a parent know you need help",
+        caregiverLabel = "Asked for help",
+        presetDetails = listOf("I need help with something", "Can we talk?", "I need a hug"),
+    ),
+    REPORT_FEELING(
+        title = "Share a Feeling",
+        childPrompt = "Tell Mom or Dad how you feel right now",
+        caregiverLabel = "Shared a feeling",
+        presetDetails = listOf("Happy", "Calm", "Frustrated", "Sad", "Worried", "Tired"),
+    ),
+    REQUEST_WATER_SNACK(
+        title = "Water or Snack",
+        childPrompt = "Ask for a drink of water or a snack",
+        caregiverLabel = "Requested water or a snack",
+        presetDetails = listOf("Water please", "Snack please"),
+    ),
+    USED_STRATEGY(
+        title = "Used a Calming Tool",
+        childPrompt = "Let parents know you practiced a calming tool",
+        caregiverLabel = "Used a regulation strategy",
+        presetDetails = listOf(
+            "Practice slow breathing",
+            "Take a short break",
+            "Drink some water",
+            "Find a quiet space",
+            "Take a movement break",
+        ),
+    );
+
+    companion object {
+        fun fromRaw(raw: String?): ChildRequestType =
+            entries.firstOrNull { it.name == raw } ?: ASK_HELP
+    }
+}
+
+@Keep
+@IgnoreExtraProperties
+data class ChildRequest(
+    @DocumentId val id: String = "",
+    val familyId: String = "",
+    val childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
+    val childName: String = "Child",
+    val deviceUid: String = "",
+    val deviceNickname: String = "Child Device",
+    val requestType: String = ChildRequestType.ASK_HELP.name,
+    val detail: String = "",
+    val status: String = "NEW",
+    val acknowledgedByName: String? = null,
+    val createdAt: Timestamp? = null,
+    val updatedAt: Timestamp? = null,
+) {
+    fun parsedRequestType(): ChildRequestType = ChildRequestType.fromRaw(requestType)
+    val isAcknowledged: Boolean get() = status == "ACKNOWLEDGED"
+}
 
 sealed interface UiState<out T> {
     data object Loading : UiState<Nothing>

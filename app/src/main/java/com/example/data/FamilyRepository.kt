@@ -7,9 +7,13 @@ import com.example.model.CaregiverInvitation
 import com.example.model.CategoryPolarity
 import com.example.model.ChartColor
 import com.example.model.ChildAvatar
+import com.example.model.ChildDeviceMembership
+import com.example.model.ChildRequest
+import com.example.model.DEFAULT_CHILD_PROFILE_ID
 import com.example.model.DailyRoutineClock
 import com.example.model.EventType
 import com.example.model.Family
+import com.example.model.InviteType
 import com.example.model.UserProfile
 import com.example.security.InviteCodeGenerator
 import com.google.firebase.Firebase
@@ -20,7 +24,9 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.MetadataChanges
 import com.google.firebase.firestore.PersistentCacheSettings
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.firestoreSettings
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -30,8 +36,15 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Date
 import java.util.TimeZone
+
+data class SyncedFamily(
+    val family: Family?,
+    val isFromCache: Boolean,
+    val hasPendingWrites: Boolean,
+)
 
 /**
  * Primary Firestore repository for My Color Day.
@@ -73,6 +86,30 @@ class FamilyRepository(
                 }
             }
             return instance
+        }
+
+        private const val OFFLINE_COMMIT_ACK_TIMEOUT_MS = 2_500L
+
+        fun buildChildProfileProjectionPayload(
+            family: Family,
+            childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
+            overrideColor: ChartColor? = null,
+            overrideDayKey: String? = null,
+            overrideChartVersion: Long? = null,
+            includeAvatarId: Boolean = true,
+        ): Map<String, Any> = buildMap {
+            put("familyId", family.id)
+            put("childProfileId", childProfileId)
+            put("childName", family.childName.trim().ifBlank { "Child" }.take(40))
+            if (includeAvatarId) {
+                put("childAvatarId", ChildAvatar.fromId(family.childAvatarId).id)
+            }
+            put("currentColor", (overrideColor ?: family.currentChartColor()).name)
+            put("currentDayKey", overrideDayKey ?: family.currentDayKey)
+            put("colorLabels", ChartColor.entries.associate { c -> c.name to family.labelFor(c).take(40) })
+            put("celebrationsEnabled", family.celebrationsEnabled)
+            put("chartVersion", overrideChartVersion ?: family.chartVersion)
+            put("updatedAt", FieldValue.serverTimestamp())
         }
     }
 
@@ -148,13 +185,20 @@ class FamilyRepository(
 
     // --- FAMILY OBSERVATION & CREATION ---
 
-    fun observeFamily(familyId: String, currentUserId: String): Flow<Family?> = flow {
+    fun observeFamily(familyId: String, currentUserId: String): Flow<Family?> =
+        observeFamilyWithMetadata(familyId, currentUserId).map { it.family }
+
+    /**
+     * Observes the family document with MetadataChanges.INCLUDE so caregiver screens can clearly
+     * distinguish server-confirmed live data from offline cache or locally queued writes.
+     */
+    fun observeFamilyWithMetadata(familyId: String, currentUserId: String): Flow<SyncedFamily> = flow {
         val path = "families/$familyId"
         emitAll(
             db.collection("families").document(familyId)
-                .snapshots()
+                .snapshots(MetadataChanges.INCLUDE)
                 .map { snap ->
-                    if (snap.exists()) {
+                    val fam = if (snap.exists()) {
                         snap.toObject(
                             Family::class.java,
                             DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
@@ -162,6 +206,11 @@ class FamilyRepository(
                     } else {
                         null
                     }
+                    SyncedFamily(
+                        family = fam,
+                        isFromCache = snap.metadata.isFromCache,
+                        hasPendingWrites = snap.metadata.hasPendingWrites(),
+                    )
                 }
                 .catch { error ->
                     logListenerErrorIfStillSignedIn(currentUserId, error, OperationType.GET, path)
@@ -218,7 +267,7 @@ class FamilyRepository(
         var path = "families"
         return try {
             val uid = requireUserId()
-            val cleanName = childName.trim().ifBlank { "Aria" }.take(40)
+            val cleanName = childName.trim().ifBlank { "Child" }.take(40)
             val caregiverName = currentCaregiverDisplayName()
             val tz = DailyRoutineClock.safeTimeZone(timeZoneId).id.take(64)
             val todayKey = DailyRoutineClock.effectiveDayKey(
@@ -255,8 +304,23 @@ class FamilyRepository(
                 "updatedAt" to FieldValue.serverTimestamp(),
             )
 
+            val childProfileRef = familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID)
+            val childProjectionPayload = mapOf<String, Any>(
+                "familyId" to familyRef.id,
+                "childProfileId" to DEFAULT_CHILD_PROFILE_ID,
+                "childName" to cleanName,
+                "childAvatarId" to avatar.id,
+                "currentColor" to ChartColor.GREEN.name,
+                "currentDayKey" to todayKey,
+                "colorLabels" to ChartColor.defaultLabelsMap(),
+                "celebrationsEnabled" to true,
+                "chartVersion" to 1L,
+                "updatedAt" to FieldValue.serverTimestamp(),
+            )
+
             val batch = db.batch()
             batch.set(familyRef, familyPayload)
+            batch.set(childProfileRef, childProjectionPayload)
             batch.update(
                 userRef,
                 mapOf(
@@ -293,6 +357,7 @@ class FamilyRepository(
             val caregiverName = family.memberNames[uid] ?: currentCaregiverDisplayName()
 
             val payload = mapOf<String, Any>(
+                "inviteType" to InviteType.CAREGIVER.name,
                 "familyId" to family.id,
                 "familyChildName" to family.childName.take(40),
                 "createdByUid" to uid,
@@ -307,6 +372,7 @@ class FamilyRepository(
             Result.success(
                 CaregiverInvitation(
                     code = code,
+                    inviteType = InviteType.CAREGIVER.name,
                     familyId = family.id,
                     familyChildName = family.childName,
                     createdByUid = uid,
@@ -364,6 +430,11 @@ class FamilyRepository(
                 DocumentSnapshot.ServerTimestampBehavior.ESTIMATE,
             ) ?: return Result.failure(IllegalStateException("Invitation data is incomplete."))
 
+            if (invite.parsedInviteType() != InviteType.CAREGIVER) {
+                return Result.failure(
+                    IllegalStateException("This code is for pairing a child's device. Use 'Connect My Device' on the child's device instead.")
+                )
+            }
             if (invite.status != "PENDING") {
                 return Result.failure(IllegalStateException("This invitation has already been used or revoked."))
             }
@@ -574,8 +645,10 @@ class FamilyRepository(
             try {
                 // Online path: Firestore transaction serializes simultaneous caregiver updates cleanly
                 val recorded = db.runTransaction { tx ->
+                    val childProfileRef = familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID)
                     val latestFamilySnap = tx.get(familyRef)
                     val existingEventSnap = tx.get(eventRef)
+                    val childProfileSnap = tx.get(childProfileRef)
                     if (existingEventSnap.exists()) {
                         // Idempotent duplicate submission guard
                         return@runTransaction existingEventSnap.toObject(
@@ -596,6 +669,7 @@ class FamilyRepository(
 
                     val eventPayload = buildEventPayload(
                         familyId = family.id,
+                        childProfileId = DEFAULT_CHILD_PROFILE_ID,
                         memberUids = latestMembers,
                         dayKey = dayKey,
                         eventType = eventType,
@@ -625,9 +699,22 @@ class FamilyRepository(
                             "updatedAt" to FieldValue.serverTimestamp(),
                         ),
                     )
+                    // Preserve child's customized avatar if childProfile already exists
+                    tx.set(
+                        childProfileRef,
+                        buildChildProfileProjectionPayload(
+                            family = family,
+                            overrideColor = computedNew,
+                            overrideDayKey = dayKey,
+                            overrideChartVersion = latestVersion + 1L,
+                            includeAvatarId = !childProfileSnap.exists(),
+                        ),
+                        SetOptions.merge(),
+                    )
                     BehaviorEvent(
                         id = clientRequestId,
                         familyId = family.id,
+                        childProfileId = DEFAULT_CHILD_PROFILE_ID,
                         memberUids = latestMembers,
                         dayKey = dayKey,
                         eventType = eventType.name,
@@ -650,7 +737,8 @@ class FamilyRepository(
                 if (txError.code != FirebaseFirestoreException.Code.UNAVAILABLE) {
                     throw txError
                 }
-                // Offline fallback: WriteBatch queues locally with FieldValue.increment(1) & idempotent doc ID
+                // Offline fallback: WriteBatch queues locally with FieldValue.increment(1) & idempotent doc ID.
+                // Bounded ack wait prevents UI deadlock while offline (Firestore local cache writes immediately).
                 val current = family.currentChartColor()
                 val computedNew = computeNewColor(current)
                 val isRecovery = recoveryEvent ||
@@ -660,6 +748,7 @@ class FamilyRepository(
 
                 val eventPayload = buildEventPayload(
                     familyId = family.id,
+                    childProfileId = DEFAULT_CHILD_PROFILE_ID,
                     memberUids = family.memberUids,
                     dayKey = dayKey,
                     eventType = eventType,
@@ -676,6 +765,7 @@ class FamilyRepository(
                     hourOfDay = hourOfDay,
                 )
 
+                val childProfileRef = familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID)
                 val batch = db.batch()
                 batch.set(eventRef, eventPayload)
                 batch.update(
@@ -690,11 +780,24 @@ class FamilyRepository(
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
                 )
-                batch.commit().await()
+                batch.set(
+                    childProfileRef,
+                    buildChildProfileProjectionPayload(
+                        family = family,
+                        overrideColor = computedNew,
+                        overrideDayKey = dayKey,
+                        overrideChartVersion = family.chartVersion + 1L,
+                        includeAvatarId = false,
+                    ),
+                    SetOptions.merge(),
+                )
+                val commitTask = batch.commit()
+                withTimeoutOrNull(OFFLINE_COMMIT_ACK_TIMEOUT_MS) { commitTask.await() }
                 Result.success(
                     BehaviorEvent(
                         id = clientRequestId,
                         familyId = family.id,
+                        childProfileId = DEFAULT_CHILD_PROFILE_ID,
                         memberUids = family.memberUids,
                         dayKey = dayKey,
                         eventType = eventType.name,
@@ -756,8 +859,20 @@ class FamilyRepository(
             } else {
                 familyUpdate["lastEventId"] = FieldValue.delete()
             }
+            val childProfileRef = familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID)
             batch.update(familyRef, familyUpdate)
-            batch.commit().await()
+            batch.set(
+                childProfileRef,
+                buildChildProfileProjectionPayload(
+                    family = family,
+                    overrideColor = targetEvent.parsedPreviousColor(),
+                    overrideChartVersion = family.chartVersion + 1L,
+                    includeAvatarId = false,
+                ),
+                SetOptions.merge(),
+            )
+            val commitTask = batch.commit()
+            withTimeoutOrNull(OFFLINE_COMMIT_ACK_TIMEOUT_MS) { commitTask.await() }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -791,8 +906,10 @@ class FamilyRepository(
             val hourOfDay = DailyRoutineClock.localHourOfDay(nowMillis, family.timeZoneId).toLong()
 
             val didReset = db.runTransaction { tx ->
+                val childProfileRef = familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID)
                 val famSnap = tx.get(familyRef)
                 val existingReset = tx.get(eventRef)
+                val childProfileSnap = tx.get(childProfileRef)
                 val currentDay = famSnap.getString("currentDayKey").orEmpty()
                 val autoEnabled = famSnap.getBoolean("autoResetEnabled") ?: true
                 if (!autoEnabled || currentDay >= targetDayKey || existingReset.exists()) {
@@ -807,6 +924,7 @@ class FamilyRepository(
                     eventRef,
                     buildEventPayload(
                         familyId = family.id,
+                        childProfileId = DEFAULT_CHILD_PROFILE_ID,
                         memberUids = members,
                         dayKey = targetDayKey,
                         eventType = EventType.DAILY_RESET,
@@ -834,6 +952,17 @@ class FamilyRepository(
                         "chartVersion" to (version + 1L),
                         "updatedAt" to FieldValue.serverTimestamp(),
                     ),
+                )
+                tx.set(
+                    childProfileRef,
+                    buildChildProfileProjectionPayload(
+                        family = family,
+                        overrideColor = ChartColor.GREEN,
+                        overrideDayKey = targetDayKey,
+                        overrideChartVersion = version + 1L,
+                        includeAvatarId = !childProfileSnap.exists(),
+                    ),
+                    SetOptions.merge(),
                 )
                 true
             }.await()
@@ -878,10 +1007,22 @@ class FamilyRepository(
                 .distinct()
                 .take(20)
 
-            db.collection("families").document(familyId).update(
+            val cleanChildName = childName.trim().ifBlank { "Child" }.take(40)
+            val cleanAvatarId = ChildAvatar.fromId(childAvatarId).id
+            val familyRef = db.collection("families").document(familyId)
+            val childProfileRef = familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID)
+
+            val snap = familyRef.get().await()
+            val currentColor = ChartColor.fromRaw(snap.getString("currentColor"))
+            val currentDayKey = snap.getString("currentDayKey").orEmpty()
+            val chartVersion = snap.getLong("chartVersion") ?: 1L
+
+            val batch = db.batch()
+            batch.update(
+                familyRef,
                 mapOf(
-                    "childName" to childName.trim().ifBlank { "Aria" }.take(40),
-                    "childAvatarId" to ChildAvatar.fromId(childAvatarId).id,
+                    "childName" to cleanChildName,
+                    "childAvatarId" to cleanAvatarId,
                     "colorLabels" to sanitizedLabels,
                     "customPositiveCategories" to sanitizedPositive,
                     "customSupportCategories" to sanitizedSupport,
@@ -891,8 +1032,25 @@ class FamilyRepository(
                     "resetMinute" to resetMinute.coerceIn(0, 59).toLong(),
                     "celebrationsEnabled" to celebrationsEnabled,
                     "updatedAt" to FieldValue.serverTimestamp(),
-                )
-            ).await()
+                ),
+            )
+            batch.set(
+                childProfileRef,
+                mapOf(
+                    "familyId" to familyId,
+                    "childProfileId" to DEFAULT_CHILD_PROFILE_ID,
+                    "childName" to cleanChildName,
+                    "childAvatarId" to cleanAvatarId,
+                    "currentColor" to currentColor.name,
+                    "currentDayKey" to currentDayKey,
+                    "colorLabels" to sanitizedLabels,
+                    "celebrationsEnabled" to celebrationsEnabled,
+                    "chartVersion" to chartVersion,
+                    "updatedAt" to FieldValue.serverTimestamp(),
+                ),
+                SetOptions.merge(),
+            )
+            batch.commit().await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -910,6 +1068,8 @@ class FamilyRepository(
         family: Family,
         events: List<BehaviorEvent>,
         invitations: List<CaregiverInvitation>,
+        childDevices: List<ChildDeviceMembership> = emptyList(),
+        childRequests: List<ChildRequest> = emptyList(),
     ): Result<Unit> {
         val path = "families/${family.id}"
         return try {
@@ -923,6 +1083,21 @@ class FamilyRepository(
                 batch.commit().await()
             }
 
+            childRequests.chunked(400).forEach { chunk ->
+                val batch = db.batch()
+                chunk.forEach { req -> batch.delete(familyRef.collection("childRequests").document(req.id)) }
+                batch.commit().await()
+            }
+
+            if (childDevices.isNotEmpty()) {
+                val batch = db.batch()
+                childDevices.forEach { dev ->
+                    batch.delete(familyRef.collection("childDevices").document(dev.deviceUid))
+                    batch.delete(db.collection("deviceSessions").document(dev.deviceUid))
+                }
+                batch.commit().await()
+            }
+
             val familyInvites = invitations.filter { it.familyId == family.id && it.createdByUid == uid }
             if (familyInvites.isNotEmpty()) {
                 val batch = db.batch()
@@ -931,6 +1106,7 @@ class FamilyRepository(
             }
 
             val finalBatch = db.batch()
+            finalBatch.delete(familyRef.collection("childProfiles").document(DEFAULT_CHILD_PROFILE_ID))
             finalBatch.delete(familyRef)
             finalBatch.update(
                 db.collection("users").document(uid),
@@ -951,6 +1127,7 @@ class FamilyRepository(
 
     private fun buildEventPayload(
         familyId: String,
+        childProfileId: String = DEFAULT_CHILD_PROFILE_ID,
         memberUids: List<String>,
         dayKey: String,
         eventType: EventType,
@@ -969,6 +1146,7 @@ class FamilyRepository(
         @Suppress("UNCHECKED_CAST")
         return mapOf(
             "familyId" to familyId,
+            "childProfileId" to childProfileId,
             "memberUids" to memberUids,
             "dayKey" to dayKey,
             "eventType" to eventType.name,

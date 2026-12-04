@@ -2,6 +2,7 @@ package com.example.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,6 +18,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Login
+import androidx.compose.material.icons.rounded.DevicesOther
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.FamilyRestroom
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -24,8 +27,10 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -50,9 +55,18 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.GoogleAuthHelper
 
+/**
+ * Unauthenticated Welcome Screen offering three clear entry points:
+ * 1. Caregiver Sign In (existing Google Sign-In via Credential Manager)
+ * 2. Connect My Device (child-device pairing using an 8-character caregiver invite code)
+ * 3. Try Guest Mode (local in-memory preview without signing in)
+ */
 @Composable
 fun AuthScreen(
     onAuthSuccess: () -> Unit,
+    onConnectChildDevice: () -> Unit,
+    onEnterGuestMode: () -> Unit,
+    allowSilentAutoSignIn: Boolean = true,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -61,15 +75,17 @@ fun AuthScreen(
     var isSigningIn by remember { mutableStateOf(false) }
     var authError by remember { mutableStateOf<String?>(null) }
 
-    // Attempt silent auto sign-in once on startup (separate single-option request)
-    LaunchedEffect(Unit) {
-        GoogleAuthHelper.attemptAutoSignIn(
-            context = context,
-            credentialManager = credentialManager,
-            scope = scope,
-            onAuthSuccess = onAuthSuccess,
-            onUnauthenticated = { /* Wait for interactive tap */ },
-        )
+    // Attempt silent auto sign-in once on cold startup when returning as an authorized caregiver
+    LaunchedEffect(allowSilentAutoSignIn) {
+        if (allowSilentAutoSignIn) {
+            GoogleAuthHelper.attemptAutoSignIn(
+                context = context,
+                credentialManager = credentialManager,
+                scope = scope,
+                onAuthSuccess = onAuthSuccess,
+                onUnauthenticated = { /* Wait for interactive choice */ },
+            )
+        }
     }
 
     Scaffold { innerPadding ->
@@ -92,11 +108,11 @@ fun AuthScreen(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(210.dp)
+                        .height(195.dp)
                         .clip(RoundedCornerShape(28.dp)),
                 )
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
                 Text(
                     text = "My Color Day",
@@ -114,7 +130,7 @@ fun AuthScreen(
                     textAlign = TextAlign.Center,
                 )
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
                 Card(
                     shape = RoundedCornerShape(24.dp),
@@ -129,8 +145,8 @@ fun AuthScreen(
                     ) {
                         TrustRow(
                             icon = Icons.Rounded.FamilyRestroom,
-                            title = "Real-time caregiver sync",
-                            body = "Both parents stay in sync across devices with expiring single-use invites.",
+                            title = "Real-time family sync",
+                            body = "Caregivers stay in sync and can pair a child's own device with a 15-minute code.",
                         )
                         TrustRow(
                             icon = Icons.Rounded.VerifiedUser,
@@ -139,13 +155,13 @@ fun AuthScreen(
                         )
                         TrustRow(
                             icon = Icons.Rounded.Lock,
-                            title = "Strictly private family space",
-                            body = "Zero ads, zero tracking, private security rules, and full data export & deletion.",
+                            title = "Private & role-separated",
+                            body = "Child devices see only their chart and calming tools—never private parent notes.",
                         )
                     }
                 }
 
-                Spacer(Modifier.height(24.dp))
+                Spacer(Modifier.height(20.dp))
 
                 if (!authError.isNullOrBlank()) {
                     Surface(
@@ -163,6 +179,7 @@ fun AuthScreen(
                     Spacer(Modifier.height(14.dp))
                 }
 
+                // Option 1: Caregiver Sign In (Google Sign-In)
                 Button(
                     onClick = {
                         authError = null
@@ -206,9 +223,59 @@ fun AuthScreen(
                             modifier = Modifier.size(22.dp),
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text("Sign in with Google", style = MaterialTheme.typography.titleMedium)
+                        Text("Caregiver Sign In", style = MaterialTheme.typography.titleMedium)
                     }
                 }
+
+                Spacer(Modifier.height(12.dp))
+
+                // Option 2: Connect My Device (Child Device Pairing - no email or password needed)
+                FilledTonalButton(
+                    onClick = onConnectChildDevice,
+                    enabled = !isSigningIn,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(56.dp)
+                        .testTag("connect_child_device_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DevicesOther,
+                        contentDescription = null,
+                        modifier = Modifier.size(22.dp),
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text("Connect My Device", style = MaterialTheme.typography.titleMedium)
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                // Option 3: Guest Mode (Explore locally without signing in)
+                OutlinedButton(
+                    onClick = onEnterGuestMode,
+                    enabled = !isSigningIn,
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(52.dp)
+                        .testTag("try_guest_mode_button"),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Explore,
+                        contentDescription = null,
+                        modifier = Modifier.size(20.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text("Try Guest Mode", style = MaterialTheme.typography.titleSmall)
+                }
+
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "Parents sign in with Google • Kids connect with a parent's code • Guest mode stays local",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                )
             }
         }
     }
@@ -226,7 +293,7 @@ private fun TrustRow(
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier.size(38.dp),
         ) {
-            androidx.compose.foundation.layout.Box(contentAlignment = Alignment.Center) {
+            Box(contentAlignment = Alignment.Center) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,

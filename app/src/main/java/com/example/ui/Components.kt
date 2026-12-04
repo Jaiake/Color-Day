@@ -27,17 +27,23 @@ import androidx.compose.material.icons.automirrored.rounded.DirectionsRun
 import androidx.compose.material.icons.rounded.Air
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Eco
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.LocalDrink
+import androidx.compose.material.icons.rounded.Mood
 import androidx.compose.material.icons.rounded.NightShelter
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.SmartToy
+import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.ThumbUp
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.VolunteerActivism
 import androidx.compose.material.icons.rounded.WbSunny
+import androidx.compose.material.icons.rounded.Wc
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -86,9 +92,11 @@ fun iconForStrategyKey(key: String): ImageVector = when (key) {
     "timer" -> Icons.Rounded.Timer
     "water" -> Icons.Rounded.LocalDrink
     "snack" -> Icons.Rounded.Restaurant
+    "bathroom" -> Icons.Rounded.Wc
     "help" -> Icons.Rounded.SupportAgent
     "quiet" -> Icons.Rounded.NightShelter
     "movement" -> Icons.AutoMirrored.Rounded.DirectionsRun
+    "mood" -> Icons.Rounded.Mood
     else -> Icons.Rounded.SelfImprovement
 }
 
@@ -150,6 +158,34 @@ fun ChildAvatarBadge(
                 desc = "$childName's Happy Leaf avatar",
                 iconSize = size * 0.56f,
             )
+            ChildAvatar.ROBOT -> VectorAvatarCircle(
+                bg = Color(0xFFE3F2FD),
+                fg = Color(0xFF1565C0),
+                icon = androidx.compose.material.icons.Icons.Rounded.SmartToy,
+                desc = "$childName's Circuit Bot avatar",
+                iconSize = size * 0.56f,
+            )
+            ChildAvatar.EXPLORER -> VectorAvatarCircle(
+                bg = Color(0xFFE0F7FA),
+                fg = Color(0xFF00838F),
+                icon = androidx.compose.material.icons.Icons.Rounded.Explore,
+                desc = "$childName's Compass Scout avatar",
+                iconSize = size * 0.56f,
+            )
+            ChildAvatar.ASTRONAUT -> VectorAvatarCircle(
+                bg = Color(0xFFEDE7F6),
+                fg = Color(0xFF5E35B1),
+                icon = androidx.compose.material.icons.Icons.Rounded.RocketLaunch,
+                desc = "$childName's Star Explorer avatar",
+                iconSize = size * 0.56f,
+            )
+            ChildAvatar.SOCCER -> VectorAvatarCircle(
+                bg = Color(0xFFE8F5E9),
+                fg = Color(0xFF2E7D32),
+                icon = androidx.compose.material.icons.Icons.Rounded.SportsSoccer,
+                desc = "$childName's Striker avatar",
+                iconSize = size * 0.56f,
+            )
         }
     }
 }
@@ -178,7 +214,7 @@ private fun VectorAvatarCircle(
 }
 
 /**
- * Gentle non-overwhelming celebration sparkle burst rendered when Aria clips upward.
+ * Gentle non-overwhelming celebration sparkle burst rendered when the child clips upward.
  */
 @Composable
 fun GentleSparkleOverlay(

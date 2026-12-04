@@ -15,7 +15,7 @@ object RegulationToolboxCatalog {
             id = "slow_breathing",
             title = "Practice slow breathing",
             childPrompt = "Smell the warm cocoa for 4 seconds, hold gently for 4, and blow to cool it down for 4.",
-            parentTip = "Model slow breathing alongside Aria without demanding immediate compliance.",
+            parentTip = "Model slow breathing alongside your child without demanding immediate compliance.",
             iconKey = "air",
             hasBreathingTimer = true,
         ),
@@ -44,7 +44,7 @@ object RegulationToolboxCatalog {
             id = "ask_help",
             title = "Ask for help",
             childPrompt = "You can say: 'I need help,' 'I need a minute,' or 'This feels tricky right now.'",
-            parentTip = "Celebrate every time Aria uses words or gestures to communicate a need.",
+            parentTip = "Celebrate every time your child uses words or gestures to communicate a need.",
             iconKey = "help",
         ),
         RegulationStrategy(

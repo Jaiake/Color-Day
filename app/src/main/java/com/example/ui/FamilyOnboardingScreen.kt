@@ -63,7 +63,7 @@ fun FamilyOnboardingScreen(
     onSignOut: () -> Unit,
 ) {
     var selectedTab by remember { mutableStateOf(0) } // 0 = Create Family, 1 = Join with Invite
-    var childName by remember { mutableStateOf("Aria") }
+    var childName by remember { mutableStateOf("") }
     var selectedAvatar by remember { mutableStateOf(ChildAvatar.STAR) }
     var inviteCode by remember { mutableStateOf("") }
 
@@ -165,7 +165,7 @@ fun FamilyOnboardingScreen(
                                 style = MaterialTheme.typography.headlineSmall,
                             )
                             Text(
-                                text = "Set up Aria's chart now. You can generate an expiring, single-use invite code for a second caregiver anytime in Settings.",
+                                text = "Set up your child's chart now. You can generate an expiring, single-use invite code for a second caregiver anytime in Settings.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -174,6 +174,7 @@ fun FamilyOnboardingScreen(
                                 value = childName,
                                 onValueChange = { if (it.length <= 40) childName = it },
                                 label = { Text("Child's Name") },
+                                placeholder = { Text("e.g., Maya or Oliver") },
                                 singleLine = true,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -205,7 +206,7 @@ fun FamilyOnboardingScreen(
                                     ) {
                                         ChildAvatarBadge(
                                             avatarId = avatar.id,
-                                            childName = childName.ifBlank { "Aria" },
+                                            childName = childName.ifBlank { "Child" },
                                             size = 56.dp,
                                         )
                                         Spacer(Modifier.height(6.dp))

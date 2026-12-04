@@ -244,7 +244,7 @@ fun ToolboxScreen(
 }
 
 /**
- * Interactive 4-4-4 guided slow breathing bubble usable by both Aria and parents.
+ * Interactive 4-4-4 guided slow breathing bubble usable by both children and parents.
  */
 @Composable
 fun GuidedBreathingCard(modifier: Modifier = Modifier) {

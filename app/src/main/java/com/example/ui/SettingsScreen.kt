@@ -79,8 +79,12 @@ import com.example.data.LocalAppPreferences
 import com.example.model.CaregiverInvitation
 import com.example.model.ChartColor
 import com.example.model.ChildAvatar
+import com.example.model.ChildDeviceMembership
+import com.example.model.ChildProfileProjection
 import com.example.model.DailyRoutineClock
 import com.example.model.Family
+import com.example.model.InviteType
+import com.example.model.MathDifficulty
 import com.example.notifications.NotificationHelper
 import com.example.ui.theme.AppThemeMode
 
@@ -124,6 +128,25 @@ fun SettingsScreen(
     onExportJson: () -> Unit,
     onPermanentlyDeleteFamily: () -> Unit,
     onSignOut: () -> Unit,
+    childDevices: List<ChildDeviceMembership> = emptyList(),
+    childProfile: ChildProfileProjection? = null,
+    isGuestMode: Boolean = false,
+    onGenerateChildInvite: (childProfileId: String) -> Unit = {},
+    onShareChildInviteCode: (String) -> Unit = {},
+    onRenameChildDevice: (deviceUid: String, newNickname: String) -> Unit = { _, _ -> },
+    onRevokeChildDevice: (deviceUid: String) -> Unit = {},
+    onSaveChildPersonalization: (
+        interests: List<String>,
+        favoriteColors: List<String>,
+        enabledModules: List<String>,
+        mathDifficulty: MathDifficulty,
+        calmModeEnabled: Boolean,
+        reduceAnimations: Boolean,
+        soundEffectsEnabled: Boolean,
+        customEncouragements: List<String>,
+        reminders: List<String>,
+    ) -> Unit = { _, _, _, _, _, _, _, _, _ -> },
+    onAwardChildAchievement: (achievementId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
@@ -221,7 +244,7 @@ fun SettingsScreen(
                                 .clickable { avatarId = avatar.id }
                                 .padding(8.dp),
                         ) {
-                            ChildAvatarBadge(avatarId = avatar.id, childName = childName.ifBlank { "Aria" }, size = 48.dp)
+                            ChildAvatarBadge(avatarId = avatar.id, childName = childName.ifBlank { "Child" }, size = 48.dp)
                             Spacer(Modifier.height(4.dp))
                             Text(avatar.label, style = MaterialTheme.typography.labelSmall)
                         }
@@ -474,7 +497,11 @@ fun SettingsScreen(
                         Text("Generate Single-Use Invite (48h)")
                     }
 
-                    val pendingInvites = invitations.filter { it.familyId == family.id && it.status == "PENDING" }
+                    val pendingInvites = invitations.filter {
+                        it.familyId == family.id &&
+                            it.parsedInviteType() == InviteType.CAREGIVER &&
+                            it.status == "PENDING"
+                    }
                     if (pendingInvites.isNotEmpty()) {
                         Text("Active Pending Invitations", style = MaterialTheme.typography.titleSmall)
                         pendingInvites.forEach { inv ->
@@ -495,7 +522,7 @@ fun SettingsScreen(
                                             fontWeight = FontWeight.ExtraBold,
                                         )
                                         Text(
-                                            text = "Single-use • Expires in 48 hours",
+                                            text = "Caregiver invite • Single-use • 48h",
                                             style = MaterialTheme.typography.labelSmall,
                                         )
                                     }
@@ -529,6 +556,40 @@ fun SettingsScreen(
                     }
                 }
             }
+        }
+
+        // 4B. Child Devices (available to BOTH authorized caregivers)
+        item {
+            ChildDevicesSettingsCard(
+                family = family,
+                invitations = invitations,
+                childDevices = childDevices,
+                isMutating = isMutating,
+                onGenerateChildInvite = onGenerateChildInvite,
+                onShareChildInviteCode = onShareChildInviteCode,
+                onCancelInvite = onRevokeInvite,
+                onRenameChildDevice = onRenameChildDevice,
+                onRevokeChildDevice = onRevokeChildDevice,
+            )
+        }
+
+        // 4C. Child Experience & Personalization (profile-specific, independent of behavior color)
+        item {
+            val effectiveChildProfile = childProfile ?: ChildProfileProjection(
+                familyId = family.id,
+                childName = family.childName,
+                childAvatarId = family.childAvatarId,
+                currentColor = family.currentColor,
+                colorLabels = family.colorLabels,
+                currentDayKey = family.currentDayKey,
+                celebrationsEnabled = family.celebrationsEnabled,
+            )
+            ChildPersonalizationSettingsCard(
+                profile = effectiveChildProfile,
+                isMutating = isMutating,
+                onSavePersonalization = onSaveChildPersonalization,
+                onAwardAchievement = onAwardChildAchievement,
+            )
         }
 
         // 5. Child Mode Protection
@@ -724,7 +785,7 @@ fun SettingsScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
-                    Text("Sign Out")
+                    Text(if (isGuestMode) "Exit Guest Mode & Sign In" else "Sign Out")
                 }
             }
         }

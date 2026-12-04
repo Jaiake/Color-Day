@@ -8,9 +8,18 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- GLOBAL PRIMITIVES ---
+    // --- GLOBAL PRIMITIVES & ROLE CHECKS ---
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    // Caregivers authenticate via non-anonymous providers (Google Sign-In).
+    // Child devices authenticate via Firebase Anonymous Auth and can NEVER satisfy isCaregiver().
+    function isCaregiver() {
+      return isSignedIn() &&
+             !('firebase' in request.auth.token &&
+               'sign_in_provider' in request.auth.token.firebase &&
+               request.auth.token.firebase.sign_in_provider == 'anonymous');
     }
 
     function isValidId(id) {
@@ -30,7 +39,15 @@ service cloud.firestore {
     }
 
     function isValidAvatar(a) {
-      return a in ['star', 'fox', 'owl', 'sun', 'heart', 'leaf'];
+      return a in ['star', 'fox', 'owl', 'sun', 'heart', 'leaf', 'robot', 'explorer', 'astronaut', 'soccer'];
+    }
+
+    function isValidTheme(t) {
+      return t in ['BLOCK_BUILDER', 'MATH_LAB', 'SOCCER_ARENA', 'WORLD_EXPLORER', 'SPACE_EXPLORER', 'CLASSIC'];
+    }
+
+    function isValidMathDifficulty(d) {
+      return d in ['EXPLORER', 'CHALLENGER', 'PROFESSOR', 'MASTER'];
     }
 
     function isValidDayKey(d) {
@@ -49,6 +66,14 @@ service cloud.firestore {
       return s in ['PENDING', 'ACCEPTED', 'REVOKED'];
     }
 
+    function isValidInviteType(t) {
+      return t in ['CAREGIVER', 'CHILD_DEVICE'];
+    }
+
+    function isValidChildRequestType(t) {
+      return t in ['REQUEST_BREAK', 'ASK_HELP', 'REPORT_FEELING', 'REQUEST_WATER_SNACK', 'USED_STRATEGY'];
+    }
+
     function isValidStringList(arr, maxLen) {
       return arr is list && arr.size() <= maxLen && (arr.size() == 0 || arr[0] is string);
     }
@@ -62,15 +87,25 @@ service cloud.firestore {
     }
 
     function isFamilyMember(familyId) {
-      return isSignedIn() &&
+      return isCaregiver() &&
              exists(/databases/$(database)/documents/families/$(familyId)) &&
              request.auth.uid in getFamily(familyId).memberUids;
     }
 
     function isFamilyOwner(familyId) {
-      return isSignedIn() &&
+      return isCaregiver() &&
              exists(/databases/$(database)/documents/families/$(familyId)) &&
              getFamily(familyId).ownerUid == request.auth.uid;
+    }
+
+    function isActiveChildDeviceForProfile(familyId, childProfileId) {
+      let devPath = /databases/$(database)/documents/families/$(familyId)/childDevices/$(request.auth.uid);
+      return isSignedIn() &&
+             exists(devPath) &&
+             get(devPath).data.role == 'CHILD_DEVICE' &&
+             get(devPath).data.status == 'ACTIVE' &&
+             get(devPath).data.familyId == familyId &&
+             get(devPath).data.childProfileId == childProfileId;
     }
 
     // --- VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP) ---
@@ -97,15 +132,8 @@ service cloud.firestore {
              labels.RED is string && labels.RED.size() >= 1 && labels.RED.size() <= 40;
     }
 
-    function isValidFamily(data) {
-      return data.keys().hasOnly([
-               'ownerUid', 'memberUids', 'memberNames', 'childName', 'childAvatarId',
-               'currentColor', 'currentDayKey', 'lastEventId', 'lastUpdatedByUid', 'lastUpdatedByName',
-               'chartVersion', 'colorLabels', 'customPositiveCategories', 'customSupportCategories',
-               'timeZoneId', 'autoResetEnabled', 'resetHour', 'resetMinute', 'celebrationsEnabled',
-               'lastAcceptedInviteCode', 'createdAt', 'updatedAt'
-             ]) &&
-             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+    function isValidFamilyFields(data) {
+      return data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 10 &&
              data.ownerUid in data.memberUids &&
              data.memberNames is map && data.memberNames.size() >= 1 && data.memberNames.size() <= 10 &&
@@ -130,6 +158,136 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidFamilyCreate(data) {
+      return data.keys().hasOnly([
+               'ownerUid', 'memberUids', 'memberNames', 'childName', 'childAvatarId',
+               'currentColor', 'currentDayKey', 'lastEventId', 'lastUpdatedByUid', 'lastUpdatedByName',
+               'chartVersion', 'colorLabels', 'customPositiveCategories', 'customSupportCategories',
+               'timeZoneId', 'autoResetEnabled', 'resetHour', 'resetMinute', 'celebrationsEnabled',
+               'lastAcceptedInviteCode', 'createdAt', 'updatedAt'
+             ]) &&
+             isValidFamilyFields(data);
+    }
+
+    function isValidChildProfileCore(data) {
+      return data.familyId is string && isValidId(data.familyId) &&
+             data.childProfileId is string && isValidId(data.childProfileId) &&
+             data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 40 &&
+             isValidAvatar(data.childAvatarId) &&
+             isValidColor(data.currentColor) &&
+             isValidDayKey(data.currentDayKey) &&
+             isValidColorLabels(data.colorLabels) &&
+             data.celebrationsEnabled is bool &&
+             data.chartVersion is int && data.chartVersion >= 0 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChildProfileOptionalFields(data) {
+      return (!('avatarAccessory' in data) || (data.avatarAccessory is string && data.avatarAccessory.size() <= 40)) &&
+             (!('avatarOutfit' in data) || (data.avatarOutfit is string && data.avatarOutfit.size() <= 40)) &&
+             (!('favoriteColors' in data) || isValidStringList(data.favoriteColors, 8)) &&
+             (!('interests' in data) || isValidStringList(data.interests, 16)) &&
+             (!('selectedTheme' in data) || isValidTheme(data.selectedTheme)) &&
+             (!('preferredActivities' in data) || isValidStringList(data.preferredActivities, 12)) &&
+             (!('mathDifficulty' in data) || isValidMathDifficulty(data.mathDifficulty)) &&
+             (!('mathTopicsSolved' in data) || (data.mathTopicsSolved is map && data.mathTopicsSolved.size() <= 16)) &&
+             (!('mathStreakBest' in data) || (data.mathStreakBest is int && data.mathStreakBest >= 0)) &&
+             (!('calmModeEnabled' in data) || data.calmModeEnabled is bool) &&
+             (!('soundEffectsEnabled' in data) || data.soundEffectsEnabled is bool) &&
+             (!('reduceAnimations' in data) || data.reduceAnimations is bool) &&
+             (!('enabledModules' in data) || isValidStringList(data.enabledModules, 10)) &&
+             (!('customEncouragements' in data) || isValidStringList(data.customEncouragements, 20)) &&
+             (!('reminders' in data) || isValidStringList(data.reminders, 15)) &&
+             (!('worldScene' in data) || (
+               data.worldScene is map &&
+               data.worldScene.size() <= 4 &&
+               (!('slots' in data.worldScene) || (data.worldScene.slots is map && data.worldScene.slots.size() <= 12))
+             )) &&
+             (!('earnedAchievements' in data) || (data.earnedAchievements is map && data.earnedAchievements.size() <= 40)) &&
+             (!('caregiverAwardedAchievements' in data) || (data.caregiverAwardedAchievements is map && data.caregiverAwardedAchievements.size() <= 40)) &&
+             (!('worldSavesCount' in data) || (data.worldSavesCount is int && data.worldSavesCount >= 0)) &&
+             (!('bodyDetectiveCount' in data) || (data.bodyDetectiveCount is int && data.bodyDetectiveCount >= 0)) &&
+             (!('explorerSolvedCount' in data) || (data.explorerSolvedCount is int && data.explorerSolvedCount >= 0));
+    }
+
+    function hasOnlyAllowedChildProfileKeys(data) {
+      return data.keys().hasOnly([
+        'familyId', 'childProfileId', 'childName', 'childAvatarId', 'currentColor',
+        'currentDayKey', 'colorLabels', 'celebrationsEnabled', 'chartVersion', 'updatedAt',
+        'avatarAccessory', 'avatarOutfit', 'favoriteColors', 'interests', 'selectedTheme',
+        'preferredActivities', 'mathDifficulty', 'mathTopicsSolved', 'mathStreakBest',
+        'calmModeEnabled', 'soundEffectsEnabled', 'reduceAnimations', 'enabledModules',
+        'customEncouragements', 'reminders', 'worldScene', 'earnedAchievements',
+        'caregiverAwardedAchievements', 'worldSavesCount', 'bodyDetectiveCount',
+        'explorerSolvedCount'
+      ]);
+    }
+
+    function isValidChildProfileCreate(data) {
+      return hasOnlyAllowedChildProfileKeys(data) &&
+             isValidChildProfileCore(data) &&
+             isValidChildProfileOptionalFields(data);
+    }
+
+    function preservesExistingMapKeys(prevData, nextData, fieldName) {
+      return !(fieldName in prevData) ||
+             (fieldName in nextData && nextData[fieldName].keys().hasAll(prevData[fieldName].keys()));
+    }
+
+    function isValidChildDeviceMembership(data) {
+      return data.keys().hasOnly([
+               'deviceUid', 'familyId', 'childProfileId', 'childName', 'deviceNickname',
+               'role', 'status', 'pairedViaInviteCode', 'pairedByUid', 'pairedAt',
+               'lastSyncAt', 'revokedAt', 'revokedByUid', 'updatedAt'
+             ]) &&
+             data.deviceUid is string && isValidId(data.deviceUid) &&
+             data.familyId is string && isValidId(data.familyId) &&
+             data.childProfileId is string && isValidId(data.childProfileId) &&
+             data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 40 &&
+             data.deviceNickname is string && data.deviceNickname.size() >= 1 && data.deviceNickname.size() <= 40 &&
+             data.role == 'CHILD_DEVICE' &&
+             data.status in ['ACTIVE', 'REVOKED'] &&
+             data.pairedViaInviteCode is string && isValidId(data.pairedViaInviteCode) &&
+             data.pairedByUid is string && isValidId(data.pairedByUid) &&
+             isValidTimestamp(data.pairedAt) &&
+             isValidTimestamp(data.lastSyncAt) &&
+             (!('revokedAt' in data) || data.revokedAt == null || isValidTimestamp(data.revokedAt)) &&
+             (!('revokedByUid' in data) || data.revokedByUid == null || (data.revokedByUid is string && data.revokedByUid.size() <= 128)) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDeviceSession(data) {
+      return data.keys().hasOnly([
+               'deviceUid', 'familyId', 'childProfileId', 'role',
+               'status', 'pairedViaInviteCode', 'updatedAt'
+             ]) &&
+             data.deviceUid is string && isValidId(data.deviceUid) &&
+             data.familyId is string && isValidId(data.familyId) &&
+             data.childProfileId is string && isValidId(data.childProfileId) &&
+             data.role == 'CHILD_DEVICE' &&
+             data.status in ['ACTIVE', 'REVOKED'] &&
+             data.pairedViaInviteCode is string && isValidId(data.pairedViaInviteCode) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidChildRequest(data) {
+      return data.keys().hasOnly([
+               'familyId', 'childProfileId', 'childName', 'deviceUid', 'deviceNickname',
+               'requestType', 'detail', 'status', 'acknowledgedByName', 'createdAt', 'updatedAt'
+             ]) &&
+             data.familyId is string && isValidId(data.familyId) &&
+             data.childProfileId is string && isValidId(data.childProfileId) &&
+             data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 40 &&
+             data.deviceUid is string && isValidId(data.deviceUid) &&
+             data.deviceNickname is string && data.deviceNickname.size() >= 1 && data.deviceNickname.size() <= 40 &&
+             isValidChildRequestType(data.requestType) &&
+             data.detail is string && data.detail.size() >= 1 && data.detail.size() <= 80 &&
+             data.status in ['NEW', 'ACKNOWLEDGED'] &&
+             (!('acknowledgedByName' in data) || data.acknowledgedByName == null || (data.acknowledgedByName is string && data.acknowledgedByName.size() <= 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
     function isValidBehaviorEvent(data) {
       return data.keys().hasAll([
                'familyId', 'memberUids', 'dayKey', 'eventType', 'previousColor', 'newColor',
@@ -137,12 +295,13 @@ service cloud.firestore {
                'undone', 'clientRequestId', 'hourOfDay', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'familyId', 'memberUids', 'dayKey', 'eventType', 'previousColor', 'newColor',
+               'familyId', 'childProfileId', 'memberUids', 'dayKey', 'eventType', 'previousColor', 'newColor',
                'caregiverUid', 'caregiverName', 'category', 'categoryPolarity', 'strategyUsed',
                'recoveryEvent', 'notes', 'undone', 'undoneByUid', 'undoneByName',
                'clientRequestId', 'hourOfDay', 'createdAt', 'updatedAt'
              ]) &&
              data.familyId is string && isValidId(data.familyId) &&
+             (!('childProfileId' in data) || data.childProfileId == null || isValidId(data.childProfileId)) &&
              data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 10 &&
              isValidDayKey(data.dayKey) &&
              isValidEventType(data.eventType) &&
@@ -170,10 +329,13 @@ service cloud.firestore {
                'status', 'expiresAt', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'familyId', 'familyChildName', 'createdByUid', 'createdByName',
-               'status', 'expiresAt', 'usedByUid', 'createdAt', 'updatedAt'
+               'inviteType', 'familyId', 'childProfileId', 'familyChildName',
+               'createdByUid', 'createdByName', 'status', 'expiresAt',
+               'usedByUid', 'createdAt', 'updatedAt'
              ]) &&
+             (!('inviteType' in data) || isValidInviteType(data.inviteType)) &&
              data.familyId is string && isValidId(data.familyId) &&
+             (!('childProfileId' in data) || data.childProfileId == null || isValidId(data.childProfileId)) &&
              data.familyChildName is string && data.familyChildName.size() >= 1 && data.familyChildName.size() <= 40 &&
              data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
              data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
@@ -184,18 +346,27 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
-    // --- 1. USERS COLLECTION (PII strictly isolated to owner) ---
-    match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if isSignedIn() && resource.data.uid == request.auth.uid;
+    function effectiveInviteType(data) {
+      return ('inviteType' in data && data.inviteType is string) ? data.inviteType : 'CAREGIVER';
+    }
 
-      allow create: if isSignedIn() &&
+    // --- 0. SERVER-ONLY RATE LIMIT BUCKETS (CLOUD FUNCTIONS ADMIN SDK ONLY) ---
+    match /pairingRateLimits/{bucketId} {
+      allow read, write: if false;
+    }
+
+    // --- 1. CAREGIVER USERS COLLECTION (Caregiver PII strictly isolated to owner) ---
+    match /users/{userId} {
+      allow get: if isCaregiver() && isValidId(userId) && request.auth.uid == userId;
+      allow list: if isCaregiver() && resource.data.uid == request.auth.uid;
+
+      allow create: if isCaregiver() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        isValidUserProfile(incoming()) &&
                        incoming().uid == request.auth.uid;
 
-      allow update: if isSignedIn() &&
+      allow update: if isCaregiver() &&
                        isValidId(userId) &&
                        request.auth.uid == userId &&
                        isValidUserProfile(incoming()) &&
@@ -203,35 +374,64 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'familyId', 'updatedAt']);
 
-      allow delete: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
+      allow delete: if isCaregiver() && isValidId(userId) && request.auth.uid == userId;
     }
 
-    // --- 2. FAMILIES COLLECTION ---
-    match /families/{familyId} {
-      allow get: if isSignedIn() && isValidId(familyId) && request.auth.uid in existing().memberUids;
-      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+    // --- 2. CHILD DEVICE SESSION POINTERS (Strictly isolated per device + family caregivers) ---
+    match /deviceSessions/{deviceUid} {
+      allow get: if isSignedIn() && isValidId(deviceUid) && (
+        request.auth.uid == deviceUid ||
+        isFamilyMember(existing().familyId)
+      );
+      allow list: if false;
 
-      allow create: if isSignedIn() &&
+      // Trusted backend (Cloud Functions Admin SDK) ONLY may create child-device session records.
+      // Clients can NEVER directly mint or forge a deviceSession.
+      allow create: if false;
+
+      // Only family caregivers can revoke a device session; child devices can NEVER reactivate or modify it
+      allow update: if isCaregiver() &&
+                       isValidId(deviceUid) &&
+                       isFamilyMember(existing().familyId) &&
+                       isValidDeviceSession(incoming()) &&
+                       incoming().deviceUid == existing().deviceUid &&
+                       incoming().familyId == existing().familyId &&
+                       incoming().childProfileId == existing().childProfileId &&
+                       incoming().role == 'CHILD_DEVICE' &&
+                       incoming().pairedViaInviteCode == existing().pairedViaInviteCode &&
+                       incoming().status == 'REVOKED' &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isCaregiver() && isValidId(deviceUid) && isFamilyOwner(existing().familyId);
+    }
+
+    // --- 3. FAMILIES COLLECTION (CAREGIVER-ONLY — NEVER ACCESSIBLE TO CHILD DEVICES) ---
+    match /families/{familyId} {
+      allow get: if isCaregiver() && isValidId(familyId) && request.auth.uid in existing().memberUids;
+      allow list: if isCaregiver() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isCaregiver() &&
                        isValidId(familyId) &&
-                       isValidFamily(incoming()) &&
+                       isValidFamilyCreate(incoming()) &&
                        incoming().ownerUid == request.auth.uid &&
                        incoming().memberUids.size() == 1 &&
                        incoming().memberUids[0] == request.auth.uid &&
                        incoming().lastUpdatedByUid == request.auth.uid &&
                        incoming().chartVersion == 1;
 
-      function matchesPendingAndAcceptedInvite(fid, code) {
+      function matchesPendingAndAcceptedCaregiverInvite(fid, code) {
         let invPath = /databases/$(database)/documents/invitations/$(code);
         let beforeInv = get(invPath).data;
         let afterInv = getAfter(invPath).data;
-        return beforeInv.familyId == fid &&
+        return effectiveInviteType(beforeInv) == 'CAREGIVER' &&
+               beforeInv.familyId == fid &&
                beforeInv.status == 'PENDING' &&
                beforeInv.expiresAt > request.time &&
                afterInv.status == 'ACCEPTED' &&
                afterInv.usedByUid == request.auth.uid;
       }
 
-      function isValidInviteJoin(fid) {
+      function isValidCaregiverInviteJoin(fid, diffKeys) {
         return !(request.auth.uid in existing().memberUids) &&
                'lastAcceptedInviteCode' in incoming() &&
                incoming().lastAcceptedInviteCode is string &&
@@ -239,70 +439,71 @@ service cloud.firestore {
                request.auth.uid in incoming().memberUids &&
                incoming().memberUids.size() == existing().memberUids.size() + 1 &&
                incoming().memberUids.hasAll(existing().memberUids) &&
-               incoming().diff(existing()).affectedKeys().hasOnly([
+               diffKeys.hasOnly([
                  'memberUids', 'memberNames', 'lastAcceptedInviteCode', 'updatedAt'
                ]) &&
                exists(/databases/$(database)/documents/invitations/$(incoming().lastAcceptedInviteCode)) &&
-               matchesPendingAndAcceptedInvite(fid, incoming().lastAcceptedInviteCode);
+               matchesPendingAndAcceptedCaregiverInvite(fid, incoming().lastAcceptedInviteCode);
       }
 
-      allow update: if isSignedIn() &&
-                       isValidId(familyId) &&
-                       isValidFamily(incoming()) &&
-                       incoming().ownerUid == existing().ownerUid &&
-                       incoming().createdAt == existing().createdAt && (
-                         // Action 1: Authorized caregiver updates live clip chart state or daily reset
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().lastUpdatedByUid == request.auth.uid &&
-                           incoming().chartVersion == existing().chartVersion + 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'currentColor', 'currentDayKey', 'lastEventId',
-                             'lastUpdatedByUid', 'lastUpdatedByName', 'chartVersion', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action 2: Authorized caregiver updates family settings (labels, avatar, categories, routines)
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'childName', 'childAvatarId', 'colorLabels',
-                             'customPositiveCategories', 'customSupportCategories',
-                             'timeZoneId', 'autoResetEnabled', 'resetHour', 'resetMinute',
-                             'celebrationsEnabled', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action 3: Invited caregiver atomically joins via valid unexpired PENDING invitation
-                         isValidInviteJoin(familyId) ||
-                         // Action 4: Owner revokes another caregiver (owner must remain in memberUids)
-                         (
-                           existing().ownerUid == request.auth.uid &&
-                           existing().ownerUid in incoming().memberUids &&
-                           incoming().memberUids.size() < existing().memberUids.size() &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'memberUids', 'memberNames', 'updatedAt'
-                           ])
-                         ) ||
-                         // Action 5: Non-owner caregiver leaves the family voluntarily
-                         (
-                           request.auth.uid in existing().memberUids &&
-                           existing().ownerUid != request.auth.uid &&
-                           !(request.auth.uid in incoming().memberUids) &&
-                           incoming().memberUids.size() == existing().memberUids.size() - 1 &&
-                           incoming().diff(existing()).affectedKeys().hasOnly([
-                             'memberUids', 'memberNames', 'updatedAt'
-                           ])
-                         )
-                       );
+      function canUpdateFamily(fid) {
+        let diffKeys = incoming().diff(existing()).affectedKeys();
+        let isMember = request.auth.uid in existing().memberUids;
+        return isCaregiver() &&
+               isValidId(fid) &&
+               incoming().ownerUid == existing().ownerUid &&
+               incoming().createdAt == existing().createdAt &&
+               isValidFamilyFields(incoming()) && (
+                 // Action 1: Authorized caregiver updates live clip chart state or daily reset
+                 (
+                   isMember &&
+                   incoming().lastUpdatedByUid == request.auth.uid &&
+                   incoming().chartVersion == existing().chartVersion + 1 &&
+                   diffKeys.hasOnly([
+                     'currentColor', 'currentDayKey', 'lastEventId',
+                     'lastUpdatedByUid', 'lastUpdatedByName', 'chartVersion', 'updatedAt'
+                   ])
+                 ) ||
+                 // Action 2: Authorized caregiver updates family settings
+                 (
+                   isMember &&
+                   diffKeys.hasOnly([
+                     'childName', 'childAvatarId', 'colorLabels',
+                     'customPositiveCategories', 'customSupportCategories',
+                     'timeZoneId', 'autoResetEnabled', 'resetHour', 'resetMinute',
+                     'celebrationsEnabled', 'updatedAt'
+                   ])
+                 ) ||
+                 // Action 3: Invited non-anonymous caregiver atomically joins via CAREGIVER invitation
+                 (!isMember && isValidCaregiverInviteJoin(fid, diffKeys)) ||
+                 // Action 4: Owner revokes another caregiver
+                 (
+                   existing().ownerUid == request.auth.uid &&
+                   existing().ownerUid in incoming().memberUids &&
+                   incoming().memberUids.size() < existing().memberUids.size() &&
+                   diffKeys.hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+                 ) ||
+                 // Action 5: Non-owner caregiver leaves the family voluntarily
+                 (
+                   isMember &&
+                   existing().ownerUid != request.auth.uid &&
+                   !(request.auth.uid in incoming().memberUids) &&
+                   incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+                   diffKeys.hasOnly(['memberUids', 'memberNames', 'updatedAt'])
+                 )
+               );
+      }
 
-      allow delete: if isSignedIn() && isValidId(familyId) && existing().ownerUid == request.auth.uid;
+      allow update: if canUpdateFamily(familyId);
 
-      // --- 3. BEHAVIOR EVENTS SUBCOLLECTION ---
+      allow delete: if isCaregiver() && isValidId(familyId) && existing().ownerUid == request.auth.uid;
+
+      // --- 3A. BEHAVIOR EVENTS SUBCOLLECTION (CAREGIVER-ONLY — CONTAINS PRIVATE NOTES) ---
       match /events/{eventId} {
-        allow get: if isSignedIn() && isValidId(familyId) && isValidId(eventId) && isFamilyMember(familyId);
-        // Zero get() in allow list: relies on denormalized memberUids synced with parent family
-        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+        allow get: if isCaregiver() && isValidId(familyId) && isValidId(eventId) && isFamilyMember(familyId);
+        allow list: if isCaregiver() && request.auth.uid in resource.data.memberUids;
 
-        allow create: if isSignedIn() &&
+        allow create: if isCaregiver() &&
                          isValidId(familyId) &&
                          isValidId(eventId) &&
                          isValidBehaviorEvent(incoming()) &&
@@ -312,7 +513,7 @@ service cloud.firestore {
                          isFamilyMember(familyId) &&
                          incoming().memberUids == getFamily(familyId).memberUids;
 
-        allow update: if isSignedIn() &&
+        allow update: if isCaregiver() &&
                          isValidId(familyId) &&
                          isValidId(eventId) &&
                          isValidBehaviorEvent(incoming()) &&
@@ -321,7 +522,6 @@ service cloud.firestore {
                          incoming().clientRequestId == existing().clientRequestId &&
                          incoming().createdAt == existing().createdAt &&
                          isFamilyMember(familyId) && (
-                           // Action 1: Caregiver marks event as undone (terminal undo lock)
                            (
                              existing().undone == false &&
                              incoming().undone == true &&
@@ -330,13 +530,11 @@ service cloud.firestore {
                                'undone', 'undoneByUid', 'undoneByName', 'updatedAt'
                              ])
                            ) ||
-                           // Action 2: Caregiver updates private notes or category on an event
                            (
                              incoming().diff(existing()).affectedKeys().hasOnly([
                                'notes', 'category', 'categoryPolarity', 'updatedAt'
                              ])
                            ) ||
-                           // Action 3: Sync denormalized memberUids with parent family after join/revoke
                            (
                              incoming().memberUids == getFamily(familyId).memberUids &&
                              incoming().diff(existing()).affectedKeys().hasOnly([
@@ -345,53 +543,270 @@ service cloud.firestore {
                            )
                          );
 
-        allow delete: if isSignedIn() && isValidId(familyId) && isValidId(eventId) && isFamilyOwner(familyId);
+        allow delete: if isCaregiver() && isValidId(familyId) && isValidId(eventId) && isFamilyOwner(familyId);
+      }
+
+      // --- 3B. SANITIZED CHILD-FACING PROFILES (PERSONALIZATION + CHART PROJECTION) ---
+      match /childProfiles/{childProfileId} {
+        allow get: if isValidId(familyId) && isValidId(childProfileId) && (
+          isFamilyMember(familyId) ||
+          isActiveChildDeviceForProfile(familyId, childProfileId)
+        );
+        // Child devices can NEVER list all child profiles in a family
+        allow list: if isValidId(familyId) && isFamilyMember(familyId);
+
+        allow create: if isCaregiver() &&
+                         isValidId(familyId) &&
+                         isValidId(childProfileId) &&
+                         isValidChildProfileCreate(incoming()) &&
+                         incoming().familyId == familyId &&
+                         incoming().childProfileId == childProfileId &&
+                         isFamilyMember(familyId);
+
+        function canUpdateChildProfile(fid, profileId) {
+          let data = incoming();
+          let prev = existing();
+          let diffKeys = data.diff(prev).affectedKeys();
+          return isValidId(fid) &&
+                 isValidId(profileId) &&
+                 data.familyId == prev.familyId &&
+                 data.childProfileId == prev.childProfileId &&
+                 hasOnlyAllowedChildProfileKeys(data) &&
+                 isValidTimestamp(data.updatedAt) &&
+                 isValidAvatar(data.childAvatarId) &&
+                 (!diffKeys.hasAny(['selectedTheme']) || isValidTheme(data.selectedTheme)) &&
+                 (!diffKeys.hasAny(['mathDifficulty']) || isValidMathDifficulty(data.mathDifficulty)) &&
+                 (!diffKeys.hasAny(['avatarAccessory']) || (data.avatarAccessory is string && data.avatarAccessory.size() <= 40)) &&
+                 (!diffKeys.hasAny(['avatarOutfit']) || (data.avatarOutfit is string && data.avatarOutfit.size() <= 40)) &&
+                 (!diffKeys.hasAny(['calmModeEnabled']) || data.calmModeEnabled is bool) &&
+                 (!diffKeys.hasAny(['worldScene']) || (
+                   data.worldScene is map &&
+                   data.worldScene.size() <= 4 &&
+                   (!('slots' in data.worldScene) || (data.worldScene.slots is map && data.worldScene.slots.size() <= 12))
+                 )) &&
+                 (!diffKeys.hasAny(['mathTopicsSolved']) || (data.mathTopicsSolved is map && data.mathTopicsSolved.size() <= 16)) &&
+                 (!diffKeys.hasAny(['mathStreakBest']) || (data.mathStreakBest is int && data.mathStreakBest >= 0)) &&
+                 (!diffKeys.hasAny(['worldSavesCount']) || (data.worldSavesCount is int && data.worldSavesCount >= 0)) &&
+                 (!diffKeys.hasAny(['bodyDetectiveCount']) || (data.bodyDetectiveCount is int && data.bodyDetectiveCount >= 0)) &&
+                 (!diffKeys.hasAny(['explorerSolvedCount']) || (data.explorerSolvedCount is int && data.explorerSolvedCount >= 0)) &&
+                 // Earned & caregiver-awarded achievements are permanent (never removed by behavior)
+                 (!diffKeys.hasAny(['earnedAchievements']) || (
+                   data.earnedAchievements is map &&
+                   data.earnedAchievements.size() <= 40 &&
+                   preservesExistingMapKeys(prev, data, 'earnedAchievements')
+                 )) &&
+                 (!diffKeys.hasAny(['caregiverAwardedAchievements']) || (
+                   data.caregiverAwardedAchievements is map &&
+                   data.caregiverAwardedAchievements.size() <= 40 &&
+                   preservesExistingMapKeys(prev, data, 'caregiverAwardedAchievements')
+                 )) && (
+                   // Path 1: Authorized family caregiver updates chart projection or personalization settings
+                   (
+                     isCaregiver() &&
+                     isFamilyMember(fid) &&
+                     data.childName is string && data.childName.size() >= 1 && data.childName.size() <= 40 &&
+                     isValidColor(data.currentColor) &&
+                     data.chartVersion is int && data.chartVersion >= 0 &&
+                     (!diffKeys.hasAny(['favoriteColors']) || isValidStringList(data.favoriteColors, 8)) &&
+                     (!diffKeys.hasAny(['interests']) || isValidStringList(data.interests, 16)) &&
+                     (!diffKeys.hasAny(['preferredActivities']) || isValidStringList(data.preferredActivities, 12)) &&
+                     (!diffKeys.hasAny(['enabledModules']) || isValidStringList(data.enabledModules, 10)) &&
+                     (!diffKeys.hasAny(['customEncouragements']) || isValidStringList(data.customEncouragements, 20)) &&
+                     (!diffKeys.hasAny(['reminders']) || isValidStringList(data.reminders, 15)) &&
+                     (!diffKeys.hasAny(['soundEffectsEnabled']) || data.soundEffectsEnabled is bool) &&
+                     (!diffKeys.hasAny(['reduceAnimations']) || data.reduceAnimations is bool)
+                   ) ||
+                   // Path 2: Active paired child device updates ONLY ordinary cosmetic, calm-mode,
+                   // learning & My World choices — NEVER behavior color, chartVersion, labels, or caregiver settings
+                   (
+                     !isCaregiver() &&
+                     isActiveChildDeviceForProfile(fid, profileId) &&
+                     diffKeys.hasOnly([
+                       'selectedTheme', 'childAvatarId', 'avatarOutfit', 'avatarAccessory',
+                       'calmModeEnabled', 'mathDifficulty', 'mathTopicsSolved', 'mathStreakBest',
+                       'worldScene', 'worldSavesCount', 'bodyDetectiveCount', 'explorerSolvedCount',
+                       'earnedAchievements', 'updatedAt'
+                     ])
+                   )
+                 );
+        }
+
+        allow update: if canUpdateChildProfile(familyId, childProfileId);
+
+        allow delete: if isCaregiver() && isValidId(familyId) && isValidId(childProfileId) && isFamilyOwner(familyId);
+      }
+
+      // --- 3C. PAIRED CHILD DEVICE AUTHORIZATION RECORDS ---
+      match /childDevices/{deviceUid} {
+        allow get: if isSignedIn() && isValidId(familyId) && isValidId(deviceUid) && (
+          request.auth.uid == deviceUid ||
+          isFamilyMember(familyId)
+        );
+        allow list: if isValidId(familyId) && isFamilyMember(familyId);
+
+        // Trusted backend (Cloud Functions Admin SDK) ONLY may create child-device membership records.
+        // Clients can NEVER bypass server-side rate limiting by writing directly to childDevices.
+        allow create: if false;
+
+        allow update: if isValidId(familyId) &&
+                         isValidId(deviceUid) &&
+                         isValidChildDeviceMembership(incoming()) &&
+                         incoming().deviceUid == existing().deviceUid &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().childProfileId == existing().childProfileId &&
+                         incoming().role == 'CHILD_DEVICE' &&
+                         incoming().pairedViaInviteCode == existing().pairedViaInviteCode &&
+                         incoming().pairedByUid == existing().pairedByUid &&
+                         incoming().pairedAt == existing().pairedAt && (
+                           // Action 1: Active child device updates ONLY its own lastSyncAt heartbeat
+                           (
+                             isSignedIn() &&
+                             request.auth.uid == deviceUid &&
+                             existing().status == 'ACTIVE' &&
+                             incoming().status == 'ACTIVE' &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['lastSyncAt', 'updatedAt'])
+                           ) ||
+                           // Action 2: Authorized caregiver renames a paired child device
+                           (
+                             isFamilyMember(familyId) &&
+                             incoming().status == existing().status &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['deviceNickname', 'childName', 'updatedAt'])
+                           ) ||
+                           // Action 3: Authorized caregiver revokes a paired child device remotely
+                           (
+                             isFamilyMember(familyId) &&
+                             existing().status == 'ACTIVE' &&
+                             incoming().status == 'REVOKED' &&
+                             incoming().revokedByUid == request.auth.uid &&
+                             isValidTimestamp(incoming().revokedAt) &&
+                             incoming().diff(existing()).affectedKeys().hasOnly(['status', 'revokedAt', 'revokedByUid', 'updatedAt'])
+                           )
+                         );
+
+        allow delete: if isCaregiver() && isValidId(familyId) && isValidId(deviceUid) && isFamilyOwner(familyId);
+      }
+
+      // --- 3D. CHILD-INITIATED REQUESTS (NEVER MUTATES CHART COLOR) ---
+      match /childRequests/{requestId} {
+        allow get: if isValidId(familyId) && isValidId(requestId) && (
+          isFamilyMember(familyId) ||
+          (
+            isSignedIn() &&
+            existing().deviceUid == request.auth.uid &&
+            isActiveChildDeviceForProfile(familyId, existing().childProfileId)
+          )
+        );
+        allow list: if isValidId(familyId) && (
+          isFamilyMember(familyId) ||
+          (
+            isSignedIn() &&
+            resource.data.deviceUid == request.auth.uid &&
+            isActiveChildDeviceForProfile(familyId, resource.data.childProfileId)
+          )
+        );
+
+        allow create: if isSignedIn() &&
+                         isValidId(familyId) &&
+                         isValidId(requestId) &&
+                         isValidChildRequest(incoming()) &&
+                         incoming().familyId == familyId &&
+                         incoming().deviceUid == request.auth.uid &&
+                         incoming().status == 'NEW' &&
+                         !('acknowledgedByName' in incoming()) && (
+                           isActiveChildDeviceForProfile(familyId, incoming().childProfileId) ||
+                           isFamilyMember(familyId)
+                         );
+
+        // Only caregivers can acknowledge a child request; child devices cannot modify or delete requests
+        allow update: if isCaregiver() &&
+                         isValidId(familyId) &&
+                         isValidId(requestId) &&
+                         isFamilyMember(familyId) &&
+                         isValidChildRequest(incoming()) &&
+                         incoming().familyId == existing().familyId &&
+                         incoming().childProfileId == existing().childProfileId &&
+                         incoming().deviceUid == existing().deviceUid &&
+                         incoming().requestType == existing().requestType &&
+                         incoming().detail == existing().detail &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().status == 'ACKNOWLEDGED' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'acknowledgedByName', 'updatedAt']);
+
+        allow delete: if isCaregiver() && isValidId(familyId) && isValidId(requestId) && isFamilyOwner(familyId);
       }
     }
 
-    // --- 4. CAREGIVER INVITATIONS COLLECTION ---
+    // --- 4. INVITATIONS COLLECTION (CAREGIVER & CHILD_DEVICE TYPES) ---
     match /invitations/{inviteCode} {
-      // Exact-ID lookup only (code is high-entropy single-use token); never list others' invitations
-      allow get: if isSignedIn() && isValidId(inviteCode);
-      allow list: if isSignedIn() && resource.data.createdByUid == request.auth.uid;
+      // Caregiver exact-ID lookup only; anonymous child devices can NEVER read or probe invitations directly.
+      // Child-device invitation redemption is handled exclusively by the trusted Cloud Function backend.
+      allow get: if isCaregiver() && isValidId(inviteCode);
+      allow list: if isCaregiver() && resource.data.createdByUid == request.auth.uid;
 
-      allow create: if isSignedIn() &&
+      allow create: if isCaregiver() &&
                        isValidId(inviteCode) &&
                        isValidInvitation(incoming()) &&
                        incoming().createdByUid == request.auth.uid &&
                        incoming().status == 'PENDING' &&
                        incoming().expiresAt > request.time &&
-                       incoming().expiresAt <= request.time + duration.value(7, 'd') &&
-                       !('usedByUid' in incoming()) &&
-                       isFamilyOwner(incoming().familyId);
-
-      allow update: if isSignedIn() &&
-                       isValidId(inviteCode) &&
-                       isValidInvitation(incoming()) &&
-                       existing().status == 'PENDING' &&
-                       incoming().familyId == existing().familyId &&
-                       incoming().familyChildName == existing().familyChildName &&
-                       incoming().createdByUid == existing().createdByUid &&
-                       incoming().createdByName == existing().createdByName &&
-                       incoming().expiresAt == existing().expiresAt &&
-                       incoming().createdAt == existing().createdAt && (
-                         // Action 1: Inviting owner revokes a pending invitation
+                       !('usedByUid' in incoming()) && (
+                         // Caregiver invitation: family owner only, expires up to 7 days
                          (
-                           existing().createdByUid == request.auth.uid &&
-                           incoming().status == 'REVOKED' &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+                           effectiveInviteType(incoming()) == 'CAREGIVER' &&
+                           incoming().expiresAt <= request.time + duration.value(7, 'd') &&
+                           isFamilyOwner(incoming().familyId)
                          ) ||
-                         // Action 2: Invited caregiver accepts unexpired pending invitation (single-use terminal state)
+                         // Child device invitation: ANY authorized caregiver in the family, expires up to 60 minutes (default 15m)
                          (
-                           existing().createdByUid != request.auth.uid &&
-                           existing().expiresAt > request.time &&
-                           incoming().status == 'ACCEPTED' &&
-                           incoming().usedByUid == request.auth.uid &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'usedByUid', 'updatedAt'])
+                           effectiveInviteType(incoming()) == 'CHILD_DEVICE' &&
+                           'childProfileId' in incoming() &&
+                           isValidId(incoming().childProfileId) &&
+                           incoming().expiresAt <= request.time + duration.value(60, 'm') &&
+                           isFamilyMember(incoming().familyId)
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(inviteCode) && existing().createdByUid == request.auth.uid;
+      function canUpdateInvitation(code) {
+        let diffKeys = incoming().diff(existing()).affectedKeys();
+        let invType = effectiveInviteType(existing());
+        return isSignedIn() &&
+               isValidId(code) &&
+               existing().status == 'PENDING' &&
+               isValidInvitation(incoming()) &&
+               effectiveInviteType(incoming()) == invType &&
+               incoming().familyId == existing().familyId &&
+               incoming().familyChildName == existing().familyChildName &&
+               incoming().createdByUid == existing().createdByUid &&
+               incoming().createdByName == existing().createdByName &&
+               incoming().expiresAt == existing().expiresAt &&
+               incoming().createdAt == existing().createdAt && (
+                 // Action 1: Inviting caregiver (or any family caregiver for CHILD_DEVICE invites) cancels pending invitation
+                 (
+                   isCaregiver() &&
+                   incoming().status == 'REVOKED' &&
+                   diffKeys.hasOnly(['status', 'updatedAt']) &&
+                   (
+                     existing().createdByUid == request.auth.uid ||
+                     (invType == 'CHILD_DEVICE' && isFamilyMember(existing().familyId))
+                   )
+                 ) ||
+                 // Action 2: Non-anonymous invited caregiver accepts unexpired CAREGIVER invitation
+                 // (CHILD_DEVICE invitations can ONLY be redeemed by the trusted Cloud Function backend)
+                 (
+                   isCaregiver() &&
+                   invType == 'CAREGIVER' &&
+                   existing().createdByUid != request.auth.uid &&
+                   existing().expiresAt > request.time &&
+                   incoming().status == 'ACCEPTED' &&
+                   incoming().usedByUid == request.auth.uid &&
+                   diffKeys.hasOnly(['status', 'usedByUid', 'updatedAt'])
+                 )
+               );
+      }
+
+      allow update: if canUpdateInvitation(inviteCode);
+
+      allow delete: if isCaregiver() && isValidId(inviteCode) && existing().createdByUid == request.auth.uid;
     }
   }
 }

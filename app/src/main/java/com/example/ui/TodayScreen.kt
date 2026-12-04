@@ -32,7 +32,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChildCare
+import androidx.compose.material.icons.rounded.CloudOff
+import androidx.compose.material.icons.rounded.MarkChatUnread
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.SelfImprovement
 import androidx.compose.material.icons.rounded.Sync
@@ -70,6 +73,8 @@ import androidx.compose.ui.unit.dp
 import com.example.model.BehaviorEvent
 import com.example.model.CategoryPolarity
 import com.example.model.ChartColor
+import com.example.model.ChildPersonalizationHelpers
+import com.example.model.ChildRequest
 import com.example.model.EventType
 import com.example.model.Family
 import com.example.ui.theme.bandFor
@@ -101,6 +106,10 @@ fun TodayScreen(
         recoveryEvent: Boolean,
     ) -> Unit,
     onUndo: () -> Unit,
+    childRequests: List<ChildRequest> = emptyList(),
+    onAcknowledgeChildRequest: (String) -> Unit = {},
+    isOfflineOrCached: Boolean = false,
+    hasPendingWrites: Boolean = false,
 ) {
     var pendingChange by remember { mutableStateOf<PendingChartChange?>(null) }
     val currentColor = family.currentChartColor()
@@ -112,7 +121,7 @@ fun TodayScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
-            // Header Card with Aria's status & Child Mode switch
+            // Header Card with child's status & Child Mode switch
             item {
                 Column(modifier = Modifier.widthIn(max = 600.dp)) {
                     Row(
@@ -122,23 +131,31 @@ fun TodayScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${family.childName}'s Color Day",
+                                text = "${ChildPersonalizationHelpers.possessive(family.childName, "Child")} Color Day",
                                 style = MaterialTheme.typography.headlineMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                            val syncSubtitle = when {
+                                hasPendingWrites -> "Offline • Changes queued to sync"
+                                isOfflineOrCached -> "Showing cached chart • Waiting for connection"
+                                else -> "${family.currentDayKey} • Updated by ${family.lastUpdatedByName}"
+                            }
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Sync,
+                                    imageVector = if (isOfflineOrCached || hasPendingWrites) Icons.Rounded.CloudOff else Icons.Rounded.Sync,
                                     contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary,
+                                    tint = if (isOfflineOrCached || hasPendingWrites) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(14.dp),
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "${family.currentDayKey} • Updated by ${family.lastUpdatedByName}",
+                                    text = syncSubtitle,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.testTag("caregiver_sync_status_text"),
                                 )
                             }
                         }
@@ -155,6 +172,98 @@ fun TodayScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text("Child View")
+                        }
+                    }
+                }
+            }
+
+            // Incoming Child-Initiated Requests (independent of behavior chart color)
+            if (childRequests.isNotEmpty()) {
+                item {
+                    val timeFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+                    Card(
+                        shape = RoundedCornerShape(22.dp),
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        ),
+                        modifier = Modifier
+                            .widthIn(max = 600.dp)
+                            .fillMaxWidth()
+                            .testTag("caregiver_child_requests_card"),
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MarkChatUnread,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(20.dp),
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "From ${family.childName} (${childRequests.size})",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                )
+                            }
+                            childRequests.take(4).forEach { req ->
+                                val reqType = req.parsedRequestType()
+                                val sentAt = req.createdAt?.toDate()?.let { timeFmt.format(it) } ?: "Just now"
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                                    shape = RoundedCornerShape(16.dp),
+                                    modifier = Modifier.fillMaxWidth(),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f),
+                                        ) {
+                                            Icon(
+                                                imageVector = iconForChildRequest(reqType),
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp),
+                                            )
+                                            Spacer(Modifier.width(10.dp))
+                                            Column {
+                                                Text(
+                                                    text = "${reqType.caregiverLabel}: ${req.detail}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                )
+                                                Text(
+                                                    text = "${req.deviceNickname} • $sentAt",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.width(8.dp))
+                                        FilledTonalButton(
+                                            onClick = { onAcknowledgeChildRequest(req.id) },
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.testTag("ack_child_request_${req.id}"),
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.Check,
+                                                contentDescription = "Mark seen",
+                                                modifier = Modifier.size(16.dp),
+                                            )
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Got it")
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -494,7 +603,7 @@ fun VerticalColorClipChart(
             }
         }
 
-        // Movable animated Aria clip docked smoothly beside the active color band
+        // Movable animated child clip docked smoothly beside the active color band
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)

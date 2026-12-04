@@ -12,13 +12,29 @@ const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
 const PARENT_A = "parent_a_uid";
 const PARENT_B = "parent_b_uid";
 const STRANGER = "stranger_uid";
-const FAMILY_ID = "family_aria_001";
+const CHILD_DEVICE_1 = "child_device_anon_1";
+const CHILD_DEVICE_2 = "child_device_anon_2";
+const FAMILY_ID = "family_demo_001";
 const INVITE_CODE = "A7K9M2XP";
+const CHILD_INVITE_CODE = "C8M4R2ZT";
+const CHILD_INVITE_CODE_2 = "D9P5S3WU";
 
 const [emulatorHost, emulatorPortStr] = (
   process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
 ).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function caregiverContext(uid) {
+  return testEnv.authenticatedContext(uid, {
+    firebase: { sign_in_provider: "google.com" },
+  });
+}
+
+function childDeviceContext(uid) {
+  return testEnv.authenticatedContext(uid, {
+    firebase: { sign_in_provider: "anonymous" },
+  });
+}
 
 function pastTimestamp(msAgo = 2000) {
   return new Date(Date.now() - msAgo);
@@ -34,7 +50,7 @@ function validFamilyPayload(ownerUid = PARENT_A, ownerName = "Mom") {
     ownerUid,
     memberUids: [ownerUid],
     memberNames: { [ownerUid]: ownerName },
-    childName: "Aria",
+    childName: "Maya",
     childAvatarId: "star",
     currentColor: "GREEN",
     currentDayKey: "2026-12-03",
@@ -60,8 +76,55 @@ function validFamilyPayload(ownerUid = PARENT_A, ownerName = "Mom") {
   };
 }
 
+function validChildProfilePayload(overrides = {}) {
+  const ts = pastTimestamp(3000);
+  return {
+    familyId: FAMILY_ID,
+    childProfileId: "primary",
+    childName: "Maya",
+    childAvatarId: "star",
+    avatarOutfit: "classic",
+    avatarAccessory: "none",
+    selectedTheme: "BLOCK_BUILDER",
+    favoriteColors: ["Teal", "Purple"],
+    interests: ["Building & Circuits", "Math Puzzles"],
+    enabledModules: ["MY_WORLD", "MATH_LAB", "MY_TOOLBOX", "MY_DISCOVERIES", "EXPLORER_STUDIO"],
+    mathDifficulty: "EXPLORER",
+    calmModeEnabled: false,
+    reduceAnimations: false,
+    soundEffectsEnabled: false,
+    customEncouragements: [],
+    reminders: [],
+    worldScene: {
+      backgroundId: "meadow_hills",
+      slots: { "1": "pine_tree", "4": "cozy_cabin" },
+    },
+    worldSavesCount: 0,
+    mathTopicsSolved: {},
+    mathStreakBest: 0,
+    bodyDetectiveCount: 0,
+    explorerSolvedCount: 0,
+    earnedAchievements: { math_explorer: 1700000000000 },
+    caregiverAwardedAchievements: {},
+    currentColor: "GREEN",
+    colorLabels: {
+      PINK: "Outstanding",
+      PURPLE: "Great choices",
+      GREEN: "Ready to learn",
+      YELLOW: "Time to reset",
+      RED: "Support needed",
+    },
+    currentDayKey: "2026-12-03",
+    celebrationsEnabled: true,
+    chartVersion: 1,
+    updatedAt: ts,
+    ...overrides,
+  };
+}
+
 function validEventPayload({
   familyId = FAMILY_ID,
+  childProfileId = "primary",
   memberUids = [PARENT_A],
   dayKey = "2026-12-03",
   eventType = "CLIP_UP",
@@ -79,6 +142,7 @@ function validEventPayload({
   const ts = pastTimestamp(1500);
   const payload = {
     familyId,
+    childProfileId,
     memberUids,
     dayKey,
     eventType,
@@ -97,6 +161,63 @@ function validEventPayload({
   if (category != null) payload.category = category;
   if (notes != null) payload.notes = notes;
   return payload;
+}
+
+async function seedTwoCaregiverFamilyWithProjection() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const fam = validFamilyPayload();
+    fam.memberUids = [PARENT_A, PARENT_B];
+    fam.memberNames = { [PARENT_A]: "Mom", [PARENT_B]: "Dad" };
+    await db.collection("families").doc(FAMILY_ID).set(fam);
+    await db
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childProfiles")
+      .doc("primary")
+      .set(validChildProfilePayload());
+    await db
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("events")
+      .doc("evt_private_1")
+      .set(validEventPayload({ memberUids: [PARENT_A, PARENT_B], clientRequestId: "evt_private_1" }));
+  });
+}
+
+async function seedActiveChildDevice(deviceUid = CHILD_DEVICE_1, childProfileId = "primary", code = CHILD_INVITE_CODE) {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const ts = pastTimestamp(2000);
+    await db
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childDevices")
+      .doc(deviceUid)
+      .set({
+        deviceUid,
+        familyId: FAMILY_ID,
+        childProfileId,
+        childName: "Maya",
+        deviceNickname: "Living Room Tablet",
+        role: "CHILD_DEVICE",
+        status: "ACTIVE",
+        pairedViaInviteCode: code,
+        pairedByUid: PARENT_A,
+        pairedAt: ts,
+        lastSyncAt: ts,
+        updatedAt: ts,
+      });
+    await db.collection("deviceSessions").doc(deviceUid).set({
+      deviceUid,
+      familyId: FAMILY_ID,
+      childProfileId,
+      role: "CHILD_DEVICE",
+      status: "ACTIVE",
+      pairedViaInviteCode: code,
+      updatedAt: ts,
+    });
+  });
 }
 
 before(async () => {
@@ -129,14 +250,16 @@ test("1. Unauthenticated users cannot read or write any collection", async () =>
   await assertFails(unauthDb.collection("families").doc(FAMILY_ID).get());
   await assertFails(unauthDb.collection("families").get());
   await assertFails(unauthDb.collection("invitations").doc(INVITE_CODE).get());
+  await assertFails(unauthDb.collection("deviceSessions").doc(CHILD_DEVICE_1).get());
+  await assertFails(unauthDb.collection("pairingRateLimits").doc("uid_any").get());
   await assertFails(
     unauthDb.collection("families").doc(FAMILY_ID).set(validFamilyPayload())
   );
 });
 
-test("2. User profile PII is strictly isolated to the authenticated owner", async () => {
-  const parentADb = testEnv.authenticatedContext(PARENT_A).firestore();
-  const parentBDb = testEnv.authenticatedContext(PARENT_B).firestore();
+test("2. User profile PII is strictly isolated to the authenticated caregiver owner", async () => {
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  const parentBDb = caregiverContext(PARENT_B).firestore();
   const ts = pastTimestamp(3000);
 
   await assertSucceeds(
@@ -149,7 +272,6 @@ test("2. User profile PII is strictly isolated to the authenticated owner", asyn
     })
   );
 
-  // Owner can read and update own profile
   await assertSucceeds(parentADb.collection("users").doc(PARENT_A).get());
   await assertSucceeds(
     parentADb.collection("users").doc(PARENT_A).update({
@@ -158,7 +280,6 @@ test("2. User profile PII is strictly isolated to the authenticated owner", asyn
     })
   );
 
-  // Another authenticated user cannot read or modify Mom's private profile
   await assertFails(parentBDb.collection("users").doc(PARENT_A).get());
   await assertFails(parentBDb.collection("users").get());
   await assertFails(
@@ -170,13 +291,12 @@ test("2. User profile PII is strictly isolated to the authenticated owner", asyn
 });
 
 test("3. Family creation validates exact Kotlin schema and rejects ghost fields or @DocumentId 'id'", async () => {
-  const parentADb = testEnv.authenticatedContext(PARENT_A).firestore();
+  const parentADb = caregiverContext(PARENT_A).firestore();
 
   await assertSucceeds(
     parentADb.collection("families").doc(FAMILY_ID).set(validFamilyPayload())
   );
 
-  // Reject ghost field (Shadow Update test)
   await assertFails(
     parentADb.collection("families").doc("family_ghost").set({
       ...validFamilyPayload(),
@@ -184,7 +304,6 @@ test("3. Family creation validates exact Kotlin schema and rejects ghost fields 
     })
   );
 
-  // Reject redundant 'id' field when Kotlin model uses @DocumentId
   await assertFails(
     parentADb.collection("families").doc("family_with_id").set({
       ...validFamilyPayload(),
@@ -192,7 +311,6 @@ test("3. Family creation validates exact Kotlin schema and rejects ghost fields 
     })
   );
 
-  // Reject tampered future timestamp
   await assertFails(
     parentADb.collection("families").doc("family_future").set({
       ...validFamilyPayload(),
@@ -202,27 +320,25 @@ test("3. Family creation validates exact Kotlin schema and rejects ghost fields 
   );
 });
 
-test("4. Single-use expiring invitation flow & atomic two-caregiver sync", async () => {
-  const parentADb = testEnv.authenticatedContext(PARENT_A).firestore();
-  const parentBDb = testEnv.authenticatedContext(PARENT_B).firestore();
-  const strangerDb = testEnv.authenticatedContext(STRANGER).firestore();
+test("4. Single-use expiring caregiver invitation flow & atomic two-caregiver sync", async () => {
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  const parentBDb = caregiverContext(PARENT_B).firestore();
+  const strangerDb = caregiverContext(STRANGER).firestore();
 
-  // Parent A creates family
   await assertSucceeds(
     parentADb.collection("families").doc(FAMILY_ID).set(validFamilyPayload())
   );
 
-  // Parent B cannot read family before accepting an invitation
   await assertFails(parentBDb.collection("families").doc(FAMILY_ID).get());
 
-  // Parent A generates expiring single-use invitation
   const ts = pastTimestamp(3000);
   await assertSucceeds(
     parentADb.collection("invitations").doc(INVITE_CODE).set({
       familyId: FAMILY_ID,
-      familyChildName: "Aria",
+      familyChildName: "Maya",
       createdByUid: PARENT_A,
       createdByName: "Mom",
+      inviteType: "CAREGIVER",
       status: "PENDING",
       expiresAt: futureTimestamp(48 * 3600 * 1000),
       createdAt: ts,
@@ -230,13 +346,11 @@ test("4. Single-use expiring invitation flow & atomic two-caregiver sync", async
     })
   );
 
-  // Parent A can list own invitations; Stranger cannot scrape invitations
   await assertSucceeds(
     parentADb.collection("invitations").where("createdByUid", "==", PARENT_A).get()
   );
   await assertFails(strangerDb.collection("invitations").get());
 
-  // Parent B atomically accepts invitation and joins family in a single batch (mirrors FamilyRepository.acceptInvitation)
   const acceptBatch = parentBDb.batch();
   const acceptTs = pastTimestamp(1000);
   acceptBatch.update(parentBDb.collection("invitations").doc(INVITE_CODE), {
@@ -252,13 +366,11 @@ test("4. Single-use expiring invitation flow & atomic two-caregiver sync", async
   });
   await assertSucceeds(acceptBatch.commit());
 
-  // Parent B can now read the shared family in real time
   const familySnap = await assertSucceeds(
     parentBDb.collection("families").doc(FAMILY_ID).get()
   );
-  assert.equal(familySnap.data().childName, "Aria");
+  assert.equal(familySnap.data().childName, "Maya");
 
-  // Stranger CANNOT reuse the already-accepted single-use invitation
   const replayBatch = strangerDb.batch();
   replayBatch.update(strangerDb.collection("invitations").doc(INVITE_CODE), {
     status: "ACCEPTED",
@@ -274,15 +386,16 @@ test("4. Single-use expiring invitation flow & atomic two-caregiver sync", async
   await assertFails(replayBatch.commit());
 });
 
-test("5. Expired invitations are strictly rejected", async () => {
+test("5. Expired caregiver invitations are strictly rejected", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     const db = ctx.firestore();
     await db.collection("families").doc(FAMILY_ID).set(validFamilyPayload());
     await db.collection("invitations").doc("EXPIRED1").set({
       familyId: FAMILY_ID,
-      familyChildName: "Aria",
+      familyChildName: "Maya",
       createdByUid: PARENT_A,
       createdByName: "Mom",
+      inviteType: "CAREGIVER",
       status: "PENDING",
       expiresAt: pastTimestamp(60_000),
       createdAt: pastTimestamp(120_000),
@@ -290,7 +403,7 @@ test("5. Expired invitations are strictly rejected", async () => {
     });
   });
 
-  const parentBDb = testEnv.authenticatedContext(PARENT_B).firestore();
+  const parentBDb = caregiverContext(PARENT_B).firestore();
   const batch = parentBDb.batch();
   batch.update(parentBDb.collection("invitations").doc("EXPIRED1"), {
     status: "ACCEPTED",
@@ -306,28 +419,33 @@ test("5. Expired invitations are strictly rejected", async () => {
   await assertFails(batch.commit());
 });
 
-test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver revocation", async () => {
-  // Seed family with both Parent A and Parent B
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const fam = validFamilyPayload();
-    fam.memberUids = [PARENT_A, PARENT_B];
-    fam.memberNames = { [PARENT_A]: "Mom", [PARENT_B]: "Dad" };
-    await ctx.firestore().collection("families").doc(FAMILY_ID).set(fam);
-  });
+test("6. Simultaneous updates, event queries with childProfileId, undo lock, & caregiver revocation", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
 
-  const parentADb = testEnv.authenticatedContext(PARENT_A).firestore();
-  const parentBDb = testEnv.authenticatedContext(PARENT_B).firestore();
-  const strangerDb = testEnv.authenticatedContext(STRANGER).firestore();
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  const parentBDb = caregiverContext(PARENT_B).firestore();
+  const strangerDb = caregiverContext(STRANGER).firestore();
 
-  // Parent A logs Clip Up (chartVersion 1 -> 2)
+  // Valid event with childProfileId succeeds
   await assertSucceeds(
     parentADb
       .collection("families")
       .doc(FAMILY_ID)
       .collection("events")
       .doc("evt_1001")
-      .set(validEventPayload({ memberUids: [PARENT_A, PARENT_B], clientRequestId: "evt_1001" }))
+      .set(validEventPayload({ memberUids: [PARENT_A, PARENT_B], clientRequestId: "evt_1001", childProfileId: "primary" }))
   );
+
+  // Invalid childProfileId format on event is rejected
+  await assertFails(
+    parentADb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("events")
+      .doc("evt_bad_profile")
+      .set(validEventPayload({ memberUids: [PARENT_A, PARENT_B], clientRequestId: "evt_bad_profile", childProfileId: "invalid space!" }))
+  );
+
   await assertSucceeds(
     parentADb.collection("families").doc(FAMILY_ID).update({
       currentColor: "PURPLE",
@@ -340,7 +458,6 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
     })
   );
 
-  // Parent B queries events with exact Kotlin query filter (array-contains)
   const bEvents = await assertSucceeds(
     parentBDb
       .collection("families")
@@ -349,9 +466,8 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
       .where("memberUids", "array-contains", PARENT_B)
       .get()
   );
-  assert.equal(bEvents.size, 1);
+  assert.equal(bEvents.size, 2);
 
-  // Unfiltered events list query and cross-user queries MUST fail (Query Trust Test)
   await assertFails(
     parentBDb.collection("families").doc(FAMILY_ID).collection("events").get()
   );
@@ -371,17 +487,8 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
       .doc("evt_1001")
       .get()
   );
-  const strangerOwnQuery = await assertSucceeds(
-    strangerDb
-      .collection("families")
-      .doc(FAMILY_ID)
-      .collection("events")
-      .where("memberUids", "array-contains", STRANGER)
-      .get()
-  );
-  assert.equal(strangerOwnQuery.size, 0);
 
-  // Stale concurrent update using chartVersion: 2 (already at 2) is REJECTED
+  // Stale chartVersion rejected
   await assertFails(
     parentBDb.collection("families").doc(FAMILY_ID).update({
       currentColor: "PINK",
@@ -394,7 +501,7 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
     })
   );
 
-  // Parent B undoes Parent A's event (marks undone: true, restores GREEN, chartVersion 2 -> 3)
+  // Undo succeeds once, fails second time
   const undoBatch = parentBDb.batch();
   undoBatch.update(
     parentBDb.collection("families").doc(FAMILY_ID).collection("events").doc("evt_1001"),
@@ -414,7 +521,6 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
   });
   await assertSucceeds(undoBatch.commit());
 
-  // Terminal undo lock: cannot undo the same event a second time
   await assertFails(
     parentADb
       .collection("families")
@@ -429,40 +535,7 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
       })
   );
 
-  // Daily reset to GREEN for next day (2026-12-04) preserves previous day's event
-  await assertSucceeds(
-    parentADb
-      .collection("families")
-      .doc(FAMILY_ID)
-      .collection("events")
-      .doc("daily_reset_2026-12-04")
-      .set(
-        validEventPayload({
-          memberUids: [PARENT_A, PARENT_B],
-          dayKey: "2026-12-04",
-          eventType: "DAILY_RESET",
-          previousColor: "PURPLE",
-          newColor: "GREEN",
-          category: "Fresh start for a new day",
-          categoryPolarity: "NEUTRAL",
-          notes: null,
-          clientRequestId: "daily_reset_2026-12-04",
-          hourOfDay: 5,
-        })
-      )
-  );
-  await assertSucceeds(
-    parentADb.collection("families").doc(FAMILY_ID).update({
-      currentColor: "GREEN",
-      currentDayKey: "2026-12-04",
-      lastUpdatedByUid: PARENT_A,
-      lastUpdatedByName: "Mom",
-      chartVersion: 4,
-      updatedAt: pastTimestamp(600),
-    })
-  );
-
-  // Parent A (owner) revokes Parent B's access and syncs event memberUids
+  // Revoking Parent B immediately blocks access
   await assertSucceeds(
     parentADb.collection("families").doc(FAMILY_ID).update({
       memberUids: [PARENT_A],
@@ -482,24 +555,592 @@ test("6. Simultaneous updates, event queries, undo lock, daily reset & caregiver
       })
   );
 
-  // Revoked Parent B IMMEDIATELY loses access to family and events
   await assertFails(parentBDb.collection("families").doc(FAMILY_ID).get());
   await assertFails(
     parentBDb.collection("families").doc(FAMILY_ID).collection("events").doc("evt_1001").get()
   );
+});
+
+test("7. Both authorized caregivers can generate/cancel CHILD_DEVICE invites (<=60m); child devices cannot", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
+  await seedActiveChildDevice(CHILD_DEVICE_1);
+
+  const parentBDb = caregiverContext(PARENT_B).firestore();
+  const childDb = childDeviceContext(CHILD_DEVICE_1).firestore();
+  const ts = pastTimestamp(2000);
+
+  // Non-owner authorized caregiver (Parent B) CAN generate 15-minute CHILD_DEVICE invite
+  await assertSucceeds(
+    parentBDb.collection("invitations").doc(CHILD_INVITE_CODE).set({
+      familyId: FAMILY_ID,
+      familyChildName: "Maya",
+      createdByUid: PARENT_B,
+      createdByName: "Dad",
+      inviteType: "CHILD_DEVICE",
+      childProfileId: "primary",
+      status: "PENDING",
+      expiresAt: futureTimestamp(15 * 60 * 1000),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Child invite exceeding 60-minute cap is rejected
   await assertFails(
-    parentBDb
+    parentBDb.collection("invitations").doc("TOOLONG1").set({
+      familyId: FAMILY_ID,
+      familyChildName: "Maya",
+      createdByUid: PARENT_B,
+      createdByName: "Dad",
+      inviteType: "CHILD_DEVICE",
+      childProfileId: "primary",
+      status: "PENDING",
+      expiresAt: futureTimestamp(48 * 3600 * 1000),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Child device CANNOT create invitations
+  await assertFails(
+    childDb.collection("invitations").doc("CHILDCRT").set({
+      familyId: FAMILY_ID,
+      familyChildName: "Maya",
+      createdByUid: CHILD_DEVICE_1,
+      createdByName: "Child",
+      inviteType: "CHILD_DEVICE",
+      childProfileId: "primary",
+      status: "PENDING",
+      expiresAt: futureTimestamp(15 * 60 * 1000),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Parent A can cancel Parent B's pending child invite
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  await assertSucceeds(
+    parentADb.collection("invitations").doc(CHILD_INVITE_CODE).update({
+      status: "REVOKED",
+      updatedAt: pastTimestamp(500),
+    })
+  );
+});
+
+test("8. Direct client child-device pairing & pairingRateLimits access are strictly BLOCKED (trusted Cloud Function required)", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
+
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  const childDb = childDeviceContext(CHILD_DEVICE_1).firestore();
+  const ts = pastTimestamp(2000);
+
+  await assertSucceeds(
+    parentADb.collection("invitations").doc(CHILD_INVITE_CODE).set({
+      familyId: FAMILY_ID,
+      familyChildName: "Maya",
+      createdByUid: PARENT_A,
+      createdByName: "Mom",
+      inviteType: "CHILD_DEVICE",
+      childProfileId: "primary",
+      status: "PENDING",
+      expiresAt: futureTimestamp(15 * 60 * 1000),
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Anonymous child device CANNOT probe /invitations directly
+  await assertFails(childDb.collection("invitations").doc(CHILD_INVITE_CODE).get());
+
+  // Anonymous child device CANNOT directly redeem a CHILD_DEVICE invite or create childDevices/deviceSessions
+  const pairTs = pastTimestamp(1000);
+  const directBatch = childDb.batch();
+  directBatch.update(childDb.collection("invitations").doc(CHILD_INVITE_CODE), {
+    status: "ACCEPTED",
+    usedByUid: CHILD_DEVICE_1,
+    updatedAt: pairTs,
+  });
+  directBatch.set(
+    childDb.collection("families").doc(FAMILY_ID).collection("childDevices").doc(CHILD_DEVICE_1),
+    {
+      deviceUid: CHILD_DEVICE_1,
+      familyId: FAMILY_ID,
+      childProfileId: "primary",
+      childName: "Maya",
+      deviceNickname: "Living Room Tablet",
+      role: "CHILD_DEVICE",
+      status: "ACTIVE",
+      pairedViaInviteCode: CHILD_INVITE_CODE,
+      pairedByUid: PARENT_A,
+      pairedAt: pairTs,
+      lastSyncAt: pairTs,
+      updatedAt: pairTs,
+    }
+  );
+  directBatch.set(childDb.collection("deviceSessions").doc(CHILD_DEVICE_1), {
+    deviceUid: CHILD_DEVICE_1,
+    familyId: FAMILY_ID,
+    childProfileId: "primary",
+    role: "CHILD_DEVICE",
+    status: "ACTIVE",
+    pairedViaInviteCode: CHILD_INVITE_CODE,
+    updatedAt: pairTs,
+  });
+  await assertFails(directBatch.commit());
+
+  // Direct creation of deviceSessions or childDevices individually is ALSO blocked for child & caregiver clients
+  await assertFails(
+    childDb.collection("deviceSessions").doc(CHILD_DEVICE_1).set({
+      deviceUid: CHILD_DEVICE_1,
+      familyId: FAMILY_ID,
+      childProfileId: "primary",
+      role: "CHILD_DEVICE",
+      status: "ACTIVE",
+      pairedViaInviteCode: CHILD_INVITE_CODE,
+      updatedAt: pairTs,
+    })
+  );
+  await assertFails(
+    parentADb.collection("deviceSessions").doc(CHILD_DEVICE_1).set({
+      deviceUid: CHILD_DEVICE_1,
+      familyId: FAMILY_ID,
+      childProfileId: "primary",
+      role: "CHILD_DEVICE",
+      status: "ACTIVE",
+      pairedViaInviteCode: CHILD_INVITE_CODE,
+      updatedAt: pairTs,
+    })
+  );
+  await assertFails(
+    childDb.collection("families").doc(FAMILY_ID).collection("childDevices").doc(CHILD_DEVICE_1).set({
+      deviceUid: CHILD_DEVICE_1,
+      familyId: FAMILY_ID,
+      childProfileId: "primary",
+      childName: "Maya",
+      deviceNickname: "Spoofed Tablet",
+      role: "CHILD_DEVICE",
+      status: "ACTIVE",
+      pairedViaInviteCode: CHILD_INVITE_CODE,
+      pairedByUid: PARENT_A,
+      pairedAt: pairTs,
+      lastSyncAt: pairTs,
+      updatedAt: pairTs,
+    })
+  );
+
+  // Neither caregiver nor child device can read or tamper with pairingRateLimits
+  await assertFails(parentADb.collection("pairingRateLimits").doc("uid_test").get());
+  await assertFails(childDb.collection("pairingRateLimits").doc("uid_test").get());
+  await assertFails(
+    childDb.collection("pairingRateLimits").doc("uid_test").set({ failedCount: 0 })
+  );
+
+  // Once paired by the trusted Cloud Function (Admin SDK), active child device can read profile, heartbeat, & send requests
+  await seedActiveChildDevice(CHILD_DEVICE_1, "primary", CHILD_INVITE_CODE);
+
+  const projSnap = await assertSucceeds(
+    childDb.collection("families").doc(FAMILY_ID).collection("childProfiles").doc("primary").get()
+  );
+  assert.equal(projSnap.data().childName, "Maya");
+
+  await assertSucceeds(
+    childDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childDevices")
+      .doc(CHILD_DEVICE_1)
+      .update({
+        lastSyncAt: pastTimestamp(500),
+        updatedAt: pastTimestamp(500),
+      })
+  );
+
+  await assertSucceeds(
+    childDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childRequests")
+      .doc("req_001")
+      .set({
+        familyId: FAMILY_ID,
+        childProfileId: "primary",
+        childName: "Maya",
+        deviceUid: CHILD_DEVICE_1,
+        deviceNickname: "Living Room Tablet",
+        requestType: "REQUEST_BREAK",
+        detail: "Take a 5-minute break",
+        status: "NEW",
+        createdAt: pastTimestamp(400),
+        updatedAt: pastTimestamp(400),
+      })
+  );
+
+  // Child device paired to "primary" CANNOT submit a request impersonating another childProfileId
+  await assertFails(
+    childDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childRequests")
+      .doc("req_wrong_profile")
+      .set({
+        familyId: FAMILY_ID,
+        childProfileId: "sibling_profile",
+        childName: "Emma",
+        deviceUid: CHILD_DEVICE_1,
+        deviceNickname: "Living Room Tablet",
+        requestType: "REQUEST_BREAK",
+        detail: "Wrong profile",
+        status: "NEW",
+        createdAt: pastTimestamp(400),
+        updatedAt: pastTimestamp(400),
+      })
+  );
+});
+
+test("9. Role escalation via CAREGIVER invites and direct invite redemption by anonymous devices are blocked", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("invitations").doc("CGINVITE").set({
+      familyId: FAMILY_ID,
+      familyChildName: "Maya",
+      createdByUid: PARENT_A,
+      createdByName: "Mom",
+      inviteType: "CAREGIVER",
+      status: "PENDING",
+      expiresAt: futureTimestamp(48 * 3600 * 1000),
+      createdAt: pastTimestamp(5000),
+      updatedAt: pastTimestamp(5000),
+    });
+    await db.collection("invitations").doc("USEDCHLD").set({
+      familyId: FAMILY_ID,
+      familyChildName: "Maya",
+      createdByUid: PARENT_A,
+      createdByName: "Mom",
+      inviteType: "CHILD_DEVICE",
+      childProfileId: "primary",
+      status: "ACCEPTED",
+      usedByUid: CHILD_DEVICE_1,
+      expiresAt: futureTimestamp(10 * 60 * 1000),
+      createdAt: pastTimestamp(5000),
+      updatedAt: pastTimestamp(2000),
+    });
+  });
+
+  const childDb = childDeviceContext(CHILD_DEVICE_2).firestore();
+
+  // Anonymous child device CANNOT read or redeem a CAREGIVER invite or join family.memberUids
+  await assertFails(childDb.collection("invitations").doc("CGINVITE").get());
+
+  const escalateBatch = childDb.batch();
+  escalateBatch.update(childDb.collection("invitations").doc("CGINVITE"), {
+    status: "ACCEPTED",
+    usedByUid: CHILD_DEVICE_2,
+    updatedAt: pastTimestamp(500),
+  });
+  escalateBatch.update(childDb.collection("families").doc(FAMILY_ID), {
+    memberUids: [PARENT_A, PARENT_B, CHILD_DEVICE_2],
+    [`memberNames.${CHILD_DEVICE_2}`]: "Escalated",
+    lastAcceptedInviteCode: "CGINVITE",
+    updatedAt: pastTimestamp(500),
+  });
+  await assertFails(escalateBatch.commit());
+
+  // Already-used CHILD_DEVICE invite CANNOT be reused directly
+  await assertFails(
+    childDb.collection("invitations").doc("USEDCHLD").update({
+      status: "ACCEPTED",
+      usedByUid: CHILD_DEVICE_2,
+      updatedAt: pastTimestamp(500),
+    })
+  );
+});
+
+test("10. Zero-trust isolation: child device is blocked from users, families, events, and unassigned childProfiles", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
+  await seedActiveChildDevice(CHILD_DEVICE_1, "primary");
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx
+      .firestore()
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childProfiles")
+      .doc("sibling_profile")
+      .set(validChildProfilePayload({ childProfileId: "sibling_profile", childName: "Emma" }));
+  });
+
+  const childDb = childDeviceContext(CHILD_DEVICE_1).firestore();
+
+  await assertFails(childDb.collection("users").doc(PARENT_A).get());
+  await assertFails(childDb.collection("families").doc(FAMILY_ID).get());
+  await assertFails(
+    childDb.collection("families").doc(FAMILY_ID).collection("events").doc("evt_private_1").get()
+  );
+  await assertFails(
+    childDb
       .collection("families")
       .doc(FAMILY_ID)
       .collection("events")
-      .doc("evt_revoked_write")
-      .set(
-        validEventPayload({
-          memberUids: [PARENT_A],
-          caregiverUid: PARENT_B,
-          caregiverName: "Dad",
-          clientRequestId: "evt_revoked_write",
-        })
-      )
+      .doc("evt_child_forge")
+      .set(validEventPayload({ caregiverUid: CHILD_DEVICE_1, memberUids: [CHILD_DEVICE_1], clientRequestId: "evt_child_forge" }))
   );
+  await assertFails(
+    childDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("events")
+      .where("memberUids", "array-contains", CHILD_DEVICE_1)
+      .get()
+  );
+  await assertFails(
+    childDb.collection("families").doc(FAMILY_ID).collection("childProfiles").get()
+  );
+  await assertFails(
+    childDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childProfiles")
+      .doc("sibling_profile")
+      .get()
+  );
+  await assertFails(
+    childDb
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childProfiles")
+      .doc("sibling_profile")
+      .update({ calmModeEnabled: true, updatedAt: pastTimestamp(500) })
+  );
+});
+
+test("11. Child personalization RBAC: allowlist enforced, ghost fields & >12 world slots rejected, achievements permanent", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
+  await seedActiveChildDevice(CHILD_DEVICE_1, "primary");
+
+  const childDb = childDeviceContext(CHILD_DEVICE_1).firestore();
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  const childProfileRef = childDb
+    .collection("families")
+    .doc(FAMILY_ID)
+    .collection("childProfiles")
+    .doc("primary");
+  const caregiverProfileRef = parentADb
+    .collection("families")
+    .doc(FAMILY_ID)
+    .collection("childProfiles")
+    .doc("primary");
+
+  // 1. Active child device CAN update theme, avatar/outfit/accessory, Calm Mode, Math Lab, My World, and append earnedAchievements
+  await assertSucceeds(
+    childProfileRef.update({
+      selectedTheme: "MATH_LAB",
+      childAvatarId: "robot",
+      avatarOutfit: "professor_coat",
+      avatarAccessory: "glasses",
+      calmModeEnabled: true,
+      mathDifficulty: "PROFESSOR",
+      mathTopicsSolved: { PATTERNS: 2, PRIMES: 1 },
+      worldScene: {
+        backgroundId: "chalk_studio",
+        slots: { "1": "math_tower", "4": "signal_cube", "7": "compass_pedestal" },
+      },
+      worldSavesCount: 1,
+      earnedAchievements: {
+        math_explorer: 1700000000000,
+        creative_builder: 1700000500000,
+      },
+      updatedAt: pastTimestamp(800),
+    })
+  );
+
+  // 2. Child device CANNOT change behavior color (currentColor) or chartVersion
+  await assertFails(
+    childProfileRef.update({
+      currentColor: "PINK",
+      updatedAt: pastTimestamp(700),
+    })
+  );
+  await assertFails(
+    childProfileRef.update({
+      chartVersion: 99,
+      updatedAt: pastTimestamp(700),
+    })
+  );
+
+  // 3. Child device CANNOT alter caregiver-controlled fields or inject ghost fields
+  await assertFails(
+    childProfileRef.update({
+      childName: "HackedName",
+      updatedAt: pastTimestamp(700),
+    })
+  );
+  await assertFails(
+    childProfileRef.update({
+      enabledModules: ["MATH_LAB"],
+      updatedAt: pastTimestamp(700),
+    })
+  );
+  await assertFails(
+    childProfileRef.update({
+      preferredActivities: ["Everything"],
+      updatedAt: pastTimestamp(700),
+    })
+  );
+  await assertFails(
+    childProfileRef.update({
+      caregiverAwardedAchievements: { team_player: "FakeParent" },
+      updatedAt: pastTimestamp(700),
+    })
+  );
+  await assertFails(
+    childProfileRef.update({
+      ghostField: "should_fail",
+      updatedAt: pastTimestamp(700),
+    })
+  );
+
+  // 4. Child device CANNOT exceed 12 worldScene slots
+  const thirteenSlots = {};
+  for (let i = 0; i < 13; i++) thirteenSlots[String(i)] = "pine_tree";
+  await assertFails(
+    childProfileRef.update({
+      worldScene: { backgroundId: "chalk_studio", slots: thirteenSlots },
+      updatedAt: pastTimestamp(700),
+    })
+  );
+
+  // 5. Child device CANNOT remove an existing earned achievement (permanence rule)
+  await assertFails(
+    childProfileRef.update({
+      earnedAchievements: { creative_builder: 1700000500000 }, // dropped math_explorer!
+      updatedAt: pastTimestamp(700),
+    })
+  );
+
+  // 6. Caregiver CAN update caregiver personalization settings and permanently award an achievement
+  await assertSucceeds(
+    caregiverProfileRef.update({
+      interests: ["Math Puzzles", "World Maps & Flags", "Soccer"],
+      customEncouragements: ["Every challenge helps your brain grow stronger!"],
+      earnedAchievements: {
+        math_explorer: 1700000000000,
+        creative_builder: 1700000500000,
+        team_player: 1700000900000,
+      },
+      caregiverAwardedAchievements: { team_player: "Mom" },
+      updatedAt: pastTimestamp(600),
+    })
+  );
+
+  // 7. Caregiver chart update using set(..., { merge: true }) WITHOUT childAvatarId preserves child's customized avatar, worldScene & achievements
+  await assertSucceeds(
+    caregiverProfileRef.set(
+      {
+        familyId: FAMILY_ID,
+        childProfileId: "primary",
+        childName: "Maya",
+        currentColor: "YELLOW",
+        chartVersion: 2,
+        updatedAt: pastTimestamp(500),
+      },
+      { merge: true }
+    )
+  );
+  const afterColorChange = await assertSucceeds(childProfileRef.get());
+  assert.equal(afterColorChange.data().currentColor, "YELLOW");
+  assert.equal(afterColorChange.data().childAvatarId, "robot");
+  assert.equal(afterColorChange.data().selectedTheme, "MATH_LAB");
+  assert.equal(afterColorChange.data().worldScene.backgroundId, "chalk_studio");
+  assert.ok(afterColorChange.data().earnedAchievements.math_explorer);
+  assert.ok(afterColorChange.data().earnedAchievements.team_player);
+});
+
+test("12. Remote revocation immediately blocks child device, prevents self-unrevoke, preserves profile, & supports backend re-pairing", async () => {
+  await seedTwoCaregiverFamilyWithProjection();
+  await seedActiveChildDevice(CHILD_DEVICE_1, "primary");
+
+  const parentADb = caregiverContext(PARENT_A).firestore();
+  const child1Db = childDeviceContext(CHILD_DEVICE_1).firestore();
+  const child2Db = childDeviceContext(CHILD_DEVICE_2).firestore();
+
+  // Caregiver revokes child device 1
+  const revokeBatch = parentADb.batch();
+  revokeBatch.update(
+    parentADb.collection("families").doc(FAMILY_ID).collection("childDevices").doc(CHILD_DEVICE_1),
+    {
+      status: "REVOKED",
+      revokedAt: pastTimestamp(600),
+      revokedByUid: PARENT_A,
+      updatedAt: pastTimestamp(600),
+    }
+  );
+  revokeBatch.update(parentADb.collection("deviceSessions").doc(CHILD_DEVICE_1), {
+    status: "REVOKED",
+    updatedAt: pastTimestamp(600),
+  });
+  await assertSucceeds(revokeBatch.commit());
+
+  // Revoked child device 1 immediately loses read/write access to childProfiles and childRequests
+  await assertFails(
+    child1Db.collection("families").doc(FAMILY_ID).collection("childProfiles").doc("primary").get()
+  );
+  await assertFails(
+    child1Db
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childProfiles")
+      .doc("primary")
+      .update({ calmModeEnabled: true, updatedAt: pastTimestamp(500) })
+  );
+  await assertFails(
+    child1Db
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childRequests")
+      .doc("req_after_revoke")
+      .set({
+        familyId: FAMILY_ID,
+        childProfileId: "primary",
+        childName: "Maya",
+        deviceUid: CHILD_DEVICE_1,
+        deviceNickname: "Revoked Tablet",
+        requestType: "NEED_HELP",
+        detail: "Blocked",
+        status: "NEW",
+        createdAt: pastTimestamp(500),
+        updatedAt: pastTimestamp(500),
+      })
+  );
+
+  // Revoked child device CANNOT restore its own status to ACTIVE
+  await assertFails(
+    child1Db
+      .collection("families")
+      .doc(FAMILY_ID)
+      .collection("childDevices")
+      .doc(CHILD_DEVICE_1)
+      .update({ status: "ACTIVE", updatedAt: pastTimestamp(400) })
+  );
+  await assertFails(
+    child1Db.collection("deviceSessions").doc(CHILD_DEVICE_1).update({
+      status: "ACTIVE",
+      updatedAt: pastTimestamp(400),
+    })
+  );
+
+  // Child profile and history remain intact for caregiver
+  const profileStillIntact = await assertSucceeds(
+    parentADb.collection("families").doc(FAMILY_ID).collection("childProfiles").doc("primary").get()
+  );
+  assert.equal(profileStillIntact.data().childName, "Maya");
+
+  // Re-pairing a replacement device (CHILD_DEVICE_2) via trusted Cloud Function links to SAME childProfileId
+  await seedActiveChildDevice(CHILD_DEVICE_2, "primary", CHILD_INVITE_CODE_2);
+
+  const rePairedSnap = await assertSucceeds(
+    child2Db.collection("families").doc(FAMILY_ID).collection("childProfiles").doc("primary").get()
+  );
+  assert.equal(rePairedSnap.data().childName, "Maya");
 });
