@@ -55,7 +55,7 @@ Obtain explicit owner approval after the inventory and rules review. Include the
      --project gen-lang-client-0259314891
    ```
 
-   Each v2 function uses `us-central1`, zero minimum instances and a maximum of two. Verify the resulting Cloud Run configuration and that HTTPS invocation reaches application authentication. Preserve existing environment and IAM settings, and stop for review if Firebase requests an unplanned change.
+   Each v2 function uses `us-central1`, zero minimum instances and a maximum of two. Verify the resulting Cloud Run configuration and that HTTPS invocation reaches application authentication. Preserve existing environment and IAM settings, and stop for review if Firebase requests an unplanned change. If the first deployment prompts for artifact retention and the policy is approved, enter seven days.
 
 2. For both function URLs below, confirm an unauthenticated GET returns HTTP 405 and an unauthenticated POST returns HTTP 401. These checks must reach the handlers and do not use production users, invitation codes, or device records. Run the authorized device acceptance tests separately.
 
