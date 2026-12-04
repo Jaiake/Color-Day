@@ -117,3 +117,20 @@ jobs:
 
       - run: npm ci
       - run: npm run build
+
+      - name: Set up JDK 21 for Firestore emulator
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Run Firestore rules and pairing tests
+        shell: bash
+        working-directory: .
+        run: |
+          deps="$RUNNER_TEMP/color-day-emulator"
+          npm install --prefix "$deps" --no-audit --no-fund \
+            firebase-tools@14.24.2 @firebase/rules-unit-testing@4.0.1 firebase@11.10.0
+          export PATH="$deps/node_modules/.bin:$PATH"
+          export NODE_PATH="$deps/node_modules"
+          ./scripts/test-firebase-emulator.sh
