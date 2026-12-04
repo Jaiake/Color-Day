@@ -20,6 +20,10 @@ const functionOptions = {
   cors: false,
   minInstances: 0,
   maxInstances: 2,
+  memory: "256MiB",
+  cpu: 1,
+  timeoutSeconds: 60,
+  concurrency: 8,
   preserveExternalChanges: true,
 } satisfies HttpsOptions;
 
