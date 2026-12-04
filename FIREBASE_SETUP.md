@@ -26,14 +26,49 @@ The `functions/` directory implements two HTTPS Cloud Functions v2:
 ### Billing Prerequisite
 Firebase requires the project to be on the **Blaze (pay-as-you-go)** plan to deploy Cloud Functions v2 (Cloud Run / Artifact Registry).
 
-### Build & Deploy Commands
+### Production preflight (read-only)
+
+Use Firebase CLI 14.24.2 with Node 22 and an authorized identity. Confirm the exact project, then inventory it without altering API enablement, resources, or user settings:
+
 ```bash
-cd functions
-npm install
-npm run build
-cd ..
-firebase deploy --only functions --project gen-lang-client-0259314891
+project=gen-lang-client-0259314891
+database=ai-studio-android-mycolord-b3f0fd38-c2ce-4690-9c16-b11dfd8fb1c3
+firebase login:list
+firebase projects:list --non-interactive
+firebase functions:list --project "$project" --non-interactive
+firebase firestore:databases:get "$database" --project "$project" --non-interactive
+gcloud artifacts repositories describe gcf-artifacts --location=us-central1 --project="$project"
 ```
+
+Confirm that Firestore reports the exact named database in Native mode. In Firebase Console, review the Authentication providers, Android app and App Check enforcement. For any existing Functions, record their region, service account, ingress, invoker access, environment overrides, and backing Cloud Run revision. Review the regional repository's existing cleanup policies and other workloads before changing retention. Keep sensitive inventory out of Git.
+
+Read the live Rules release for `cloud.firestore/ai-studio-android-mycolord-b3f0fd38-c2ce-4690-9c16-b11dfd8fb1c3` in the named database's Rules tab or via the Firebase Rules API. Retain its ruleset ID and source privately for rollback. Compare that source with `firestore.rules`. Resolve any unexpected differences or database overrides before requesting approval. Confirm the deployer's permissions and that the runtime service account can access the named database and update Firebase Auth custom claims and refresh tokens. Emulator results cover the repository rules and service logic. They do not establish equality with production.
+
+### Approved deployment sequence
+
+Obtain explicit owner approval after the inventory and rules review. Include the two Functions, the named database's rules, and the regional cleanup policy in the approval scope. Firebase CLI's deployment dry run can still enable APIs, so use it only within the approved scope. The owner's $1 budget alert provides a notification threshold. It does not cap spending.
+
+1. Build on Node 22 with `npm --prefix functions ci` and `npm --prefix functions run build`. Deploy only the two Functions from the reviewed commit:
+
+   ```bash
+   firebase deploy --only functions:redeemChildInvitation,functions:revokeChildDevice \
+     --project gen-lang-client-0259314891
+   ```
+
+   Each v2 function uses `us-central1`, zero minimum instances and a maximum of two. Verify the resulting Cloud Run configuration and that HTTPS invocation reaches application authentication. Preserve existing environment and IAM settings, and stop for review if Firebase requests an unplanned change.
+
+2. For both function URLs below, confirm an unauthenticated GET returns HTTP 405 and an unauthenticated POST returns HTTP 401. These checks must reach the handlers and do not use production users, invitation codes, or device records. Run the authorized device acceptance tests separately.
+
+3. Publish the reviewed rules for the named database as described below, then verify the active release and source. Keep the earlier Cloud Run revision information and ruleset ID available for rollback.
+
+4. Confirm the regional Functions artifact repository exists, that existing retention rules are compatible, and that the rollback images that must remain available are protected. Configure seven-day retention for older deployment images. Verify the active cleanup policy afterwards:
+
+   ```bash
+   firebase functions:artifacts:setpolicy --location us-central1 --days 7 \
+     --project gen-lang-client-0259314891
+   gcloud artifacts repositories describe gcf-artifacts --location=us-central1 \
+     --project=gen-lang-client-0259314891
+   ```
 
 Optional environment variables (configured in Firebase Functions runtime / Google Cloud Console):
 - `FIRESTORE_DATABASE_ID`: Defaults to `ai-studio-android-mycolord-b3f0fd38-c2ce-4690-9c16-b11dfd8fb1c3`.
@@ -56,7 +91,7 @@ The updated `firestore.rules` enforce:
 - Optional `childProfileId` validation on `/families/{familyId}/events/{eventId}` for multi-child readiness.
 - Strict allowlist, world-scene slot cap (`<= 12`), ghost-field blocking, and permanent achievement preservation on `/families/{familyId}/childProfiles/{childProfileId}`.
 
-Deploy rules after verifying in the emulator (deploy Cloud Functions first or alongside rules so child pairing remains available):
+After the live diff is reviewed, owner approval is granted, and both Functions pass their endpoint checks, deploy rules. The sole Firestore entry in `firebase.json` selects the named database:
 ```bash
 firebase deploy --only firestore:rules --project gen-lang-client-0259314891
 ```
@@ -89,21 +124,7 @@ If you later add server-side `orderBy("createdAt", DESC)` alongside `where("chil
 ## 6. Local Emulator Setup & Running All Automated Tests
 
 ### Firestore Rules & Cloud Functions Integration Tests
-Start the local Firestore emulator on port `8085` (matching `firebase.json` / test default):
-```bash
-firebase emulators:start --only firestore --project demo-no-project
-```
-
-In a second terminal:
-```bash
-# 1. Firestore Security Rules regression suite (12 tests)
-FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test firestore.test.js
-
-# 2. Build Cloud Functions TypeScript & run pairing/rate-limit/revocation suite (8 tests)
-npm --prefix functions install
-npm --prefix functions run build
-FIRESTORE_EMULATOR_HOST="127.0.0.1:8085" node --test functions/pairing.test.js
-```
+The [Firebase verification workflow](.github/workflows/firebase-verification.yml) runs the repository's 12 security rules tests and 8 pairing tests using a demo project. For local verification, follow the [workflow guide](docs/WORKFLOW.md#tester-pre-releases) to install the pinned dependencies, build Functions on Node 22, and run `./scripts/test-firebase-emulator.sh`. The script uses loopback port 8185 and an isolated emulator configuration.
 
 ### Android Domain Unit & Robolectric Compose UI Tests
 ```bash

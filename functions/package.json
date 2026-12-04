@@ -2,7 +2,7 @@
   "name": "my-color-day-functions",
   "description": "Trusted Firebase Cloud Functions v2 backend for atomic child-device invitation redemption, rate limiting, and remote device revocation.",
   "engines": {
-    "node": "20"
+    "node": "22"
   },
   "main": "lib/index.js",
   "scripts": {
