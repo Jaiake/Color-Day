@@ -3,7 +3,7 @@
 ## Tester 1 baseline
 
 - Integration branch is `develop`. Tester APK source is `ef795c0e2bdd0366b4ad94b6e5571fcc6d08dd29`, built from a clean checkout. The original pairing baseline was `602edc1`.
-- Tester version is `0.1.0-tester.1`, Android version code 3. The application ID is `com.aistudio.mycolorday.rkwpnm`. The APK supports arm64-v8a, has min SDK 24, and targets API 36. Its manifest and ABI are suitable for a Pixel 9 running Android 17. Installation and runtime behavior on that device still need verification.
+- Tester version is `0.1.0-tester.1`, Android version code 3. The application ID is `com.aistudio.mycolorday.rkwpnm`. The APK supports arm64-v8a, has min SDK 24, and targets API 36. The owner confirmed installation on a Pixel 9 and a Samsung SM-X210 tablet.
 - Changes are the tester version, reproducible build and signing checks, and hosted Firestore emulator checks. The application ID, release signing configuration, application logic, Firestore rules, data formats, and child-device session handling remain as in the integration baseline.
 
 ## Verification and artifact
@@ -17,18 +17,25 @@
 
 The APK embeds the Android client configuration from the owner-supplied AI Studio export. The source JSON and keystore are ignored local files. The build used the workspace's existing debug signer for fresh tester installs. Preserve that private key in approved secure storage for subsequent builds using this signer. An upgrade from another signer requires the established key and a compatible version code.
 
-Google sign-in requires Firebase to register the tester certificate for this Android client. The supplied OAuth configuration does not include the tester signer. The tester SHA-1 is `fee31625869d4baac8797475aba36046b0e322bb`. Check Google and Anonymous Authentication, the deployed invitation and revocation functions, and the matching Firestore rules as documented in [Firebase setup](../FIREBASE_SETUP.md). Production deployment and live configuration were neither changed nor verified.
+The owner confirmed Google sign-in on the Pixel 9 after registering both tester certificate fingerprints. The tablet initially returned an administrator-only authentication error. The owner enabled Anonymous Authentication, and the next pairing attempt reported that Cloud Functions was unavailable.
 
-## Owner acceptance on Pixel 9 and a second device
+## Production stabilization
 
-1. Fresh install in an unused test profile and cold-launch to the welcome screen. Use test accounts and test family data.
-2. Sign in with Google as a caregiver. Create or open a family and verify parent controls and the child profile.
-3. Record a behavior entry, restart the app, and confirm the entry, current chart state, and caregiver session persist.
-4. Create a child-device invitation and redeem it on the second device. Verify that it opens the intended child profile with no caregiver controls or data.
-5. Restart the child app and confirm its session and child-only view persist. Create or update an entry on the parent device and verify synchronization on the child device.
-6. Revoke the child device as caregiver. Confirm access stops online and remains revoked after restart and reconnect.
-7. Where an existing install is available, compare APK package, signer, and version code first. If compatible, install as an update and verify that family history, profiles, and active sessions survive. If incompatible, preserve the existing install and use a fresh profile.
+- Integration source at the start of this milestone was `3590e6f7aee79b4df1efac213fd23c03cde77c4c`. [Draft PR #1](https://github.com/Jaiake/Color-Day/pull/1) contains the deployment candidate at `eb072a4b25bc90cd98c4179d489815b8c330b701`. This handoff is committed separately to `develop`.
+- The Node 22 Functions build and generated v2 manifests passed local validation. The candidate sets each function in `us-central1` to 0–2 instances, 256 MiB, one CPU, a 60-second timeout, and eight concurrent requests per instance. Seven-day Artifact Registry cleanup is proposed and requires review of the existing regional repository and rollback images.
+- All 12 Firestore rules tests and 8 pairing tests passed on the exact candidate revision in the [Firebase verification run](https://github.com/Jaiake/Color-Day/actions/runs/47387330949). The emulator suites exercise caregiver access, child isolation, invitation expiry and single use, durable rate limits, session revocation, and preservation of child profiles and behavior history.
+- The owner reports Blaze billing and a $1 monthly budget alert. The alert does not cap spending. Firebase CLI 14.24.2 still reports no authorized accounts, and the Cloud proxy denied the Firebase, billing, Firestore, Rules, and Functions endpoints. Billing, live resources, active rules, and endpoints remain independently unverified.
+- Nothing was deployed. The named Firestore database is configured in the candidate as `ai-studio-android-mycolord-b3f0fd38-c2ce-4690-9c16-b11dfd8fb1c3`. With authenticated read-only access, confirm the exact live database, diff its active rules against the unchanged candidate rules, and retain the current ruleset and existing function revision details for rollback. Confirm billing, providers, IAM and current resource settings before requesting deployment approval. No Gemini resources, records, accounts, or device sessions were changed.
+- To unblock access, apply the pending Google API allowlist in the Cloud environment settings and connect an authorized Google Cloud identity, or complete official Firebase CLI login in the Cloud terminal. Use secure settings and the official sign-in flow. The owner must explicitly approve the scoped Functions, named-database rules, and cleanup changes after inventory. The [candidate runbook](https://github.com/Jaiake/Color-Day/blob/feature/firebase-deployment-prep/FIREBASE_SETUP.md) lists the read-only checks and approved execution sequence.
+- Tester 1 remains the build for this milestone. The candidate changes deployment settings only, and the owner already confirmed sign-in. No APK was rebuilt.
 
-## Next milestone
+## Owner acceptance after verified deployment
 
-Complete fresh-install testing and authorized Firebase validation, then confirm upgrade behavior with the established signer and representative existing data. Record device build, package version, tested signer, and defects here before considering stable promotion.
+1. On the Pixel 9, sign in as the caregiver and generate a fresh pairing code for the intended child profile.
+2. On the Samsung SM-X210, redeem the code and verify that the intended child profile opens with no caregiver controls or unrelated family data.
+3. Record a behavior event on the Pixel and confirm it appears on the tablet.
+4. Restart both apps and verify the caregiver and child sessions persist and stay in their correct roles.
+5. Revoke the tablet from the Pixel. Verify the tablet loses access, then reconnect it and confirm access stays blocked.
+6. Confirm the caregiver can still see existing family records and behavior history. Keep existing app data and accounts in place.
+
+The owner has confirmed installation and caregiver sign-in only. Pairing, synchronization, session persistence, and revocation still need device acceptance after deployment. The next milestone is authenticated production preflight, explicit owner approval, and the scoped deployment followed by endpoint and device verification.
