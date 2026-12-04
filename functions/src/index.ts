@@ -1,7 +1,7 @@
 import * as admin from "firebase-admin";
 import { getFirestore } from "firebase-admin/firestore";
 import { onRequest } from "firebase-functions/v2/https";
-import type { Request } from "firebase-functions/v2/https";
+import type { HttpsOptions, Request } from "firebase-functions/v2/https";
 import {
   redeemChildInvitationCore,
   revokeChildDeviceCore,
@@ -14,6 +14,18 @@ const DATABASE_ID =
   process.env.FIRESTORE_DATABASE_ID ||
   "ai-studio-android-mycolord-b3f0fd38-c2ce-4690-9c16-b11dfd8fb1c3";
 const db = getFirestore(DATABASE_ID);
+
+const functionOptions = {
+  region: "us-central1",
+  cors: false,
+  minInstances: 0,
+  maxInstances: 2,
+  memory: "256MiB",
+  cpu: 1,
+  timeoutSeconds: 60,
+  concurrency: 8,
+  preserveExternalChanges: true,
+} satisfies HttpsOptions;
 
 const deps: PairingServiceDeps = {
   db,
@@ -76,7 +88,7 @@ async function verifyAppCheck(req: Request): Promise<{ ok: boolean; error?: stri
  * and persistent installation ID.
  */
 export const redeemChildInvitation = onRequest(
-  { region: "us-central1", cors: false },
+  functionOptions,
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method not allowed." });
@@ -135,7 +147,7 @@ export const redeemChildInvitation = onRequest(
  * its Firebase Auth refresh tokens. Never deletes child profile or behavior history.
  */
 export const revokeChildDevice = onRequest(
-  { region: "us-central1", cors: false },
+  functionOptions,
   async (req, res) => {
     if (req.method !== "POST") {
       res.status(405).json({ error: "Method not allowed." });

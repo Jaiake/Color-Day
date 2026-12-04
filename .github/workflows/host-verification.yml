@@ -2,8 +2,28 @@ name: Color-Day host verification
 on:
   pull_request:
     branches: [develop, main]
+    paths-ignore:
+      - 'functions/**'
+      - 'firebase.json'
+      - 'firestore.rules'
+      - 'firestore.test.js'
+      - 'scripts/test-firebase-emulator.sh'
+      - '.github/workflows/firebase-verification.yml'
+      - '.github/workflows/host-verification.yml'
+      - 'FIREBASE_SETUP.md'
+      - 'docs/**'
   push:
     branches: [develop, main]
+    paths-ignore:
+      - 'functions/**'
+      - 'firebase.json'
+      - 'firestore.rules'
+      - 'firestore.test.js'
+      - 'scripts/test-firebase-emulator.sh'
+      - '.github/workflows/firebase-verification.yml'
+      - '.github/workflows/host-verification.yml'
+      - 'FIREBASE_SETUP.md'
+      - 'docs/**'
   workflow_dispatch:
 
 permissions:
@@ -95,42 +115,3 @@ jobs:
             app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           if-no-files-found: error
           retention-days: 7
-
-  functions-build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: functions
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
-
-      - name: Set up Node.js 20
-        uses: actions/setup-node@v6
-        with:
-          node-version: '20'
-          cache: npm
-          cache-dependency-path: functions/package-lock.json
-
-      - run: npm ci
-      - run: npm run build
-
-      - name: Set up JDK 21 for Firestore emulator
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '21'
-
-      - name: Run Firestore rules and pairing tests
-        shell: bash
-        working-directory: .
-        run: |
-          deps="$RUNNER_TEMP/color-day-emulator"
-          npm install --prefix "$deps" --no-audit --no-fund \
-            firebase-tools@14.24.2 @firebase/rules-unit-testing@4.0.1 firebase@11.10.0
-          export PATH="$deps/node_modules/.bin:$PATH"
-          export NODE_PATH="$deps/node_modules"
-          ./scripts/test-firebase-emulator.sh

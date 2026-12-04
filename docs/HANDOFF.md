@@ -1,5 +1,14 @@
 # Color-Day handoff
 
+## Firebase deployment preparation
+
+- Owner reports that `gen-lang-client-0259314891` is on Blaze with a $1 monthly budget alert. Billing and alert settings have yet to be independently verified.
+- Candidate code is in [draft PR #1](https://github.com/Jaiake/Color-Day/pull/1) against `develop`. Commit `ab5fa4c191ebde93b1e657a8dd34252eb12b237c` adds the missing Functions source and predeploy build, moves from decommissioned Node 20 to Node 22, and sets both v2 endpoints in `us-central1` to 0–2 instances each. Repository rules, pairing logic, and Android sources are unchanged. No APK was rebuilt.
+- Node 22.23.5 dependency installation and TypeScript compilation passed. Local endpoint discovery verified both exports, region, limits, and the named database mapping in `firebase.json`. The [Firebase workflow](https://github.com/Jaiake/Color-Day/actions/runs/47386176772) passed both demo-project emulator suites for that exact code revision: 12 rules tests and 8 pairing tests. The Cloud proxy denied the local emulator JAR download, so emulator verification ran on GitHub.
+- Firebase CLI 14.24.2 reported no authorized accounts and rejected the project, Functions, and database inventory commands. Cloud egress also denied the Firebase, Firestore, Rules, Functions, and Artifact Registry APIs. Production inventory and a comparison against the active rules for `ai-studio-android-mycolord-b3f0fd38-c2ce-4690-9c16-b11dfd8fb1c3` are pending.
+- Production has not been changed. With authorized access, finish the read-only inventory, confirm the current service identity and auth settings, and privately retain the live ruleset and existing revision details. Obtain explicit owner approval before deployment, API enablement, or setting the proposed seven-day artifact cleanup. After approval, use the scoped commands and endpoint checks in [Firebase setup](../FIREBASE_SETUP.md).
+- Device acceptance remains pending. In particular, register the tester signer if needed for Google sign-in and validate invitation, child-only access, session restoration, synchronization, revocation, and upgrade compatibility using authorized test accounts.
+
 ## Tester 1 baseline
 
 - Integration branch is `develop`. Tester APK source is `ef795c0e2bdd0366b4ad94b6e5571fcc6d08dd29`, built from a clean checkout. The original pairing baseline was `602edc1`.
